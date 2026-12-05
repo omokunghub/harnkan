@@ -193,20 +193,34 @@ export function convertNet(byCur: Map<string, Map<string, number>>, to: string, 
   return out
 }
 
-// Where one member's balance comes from: each bill/settlement that moves it, in its own currency.
-// net = paid − share (bills) or ±amount (settlements); per currency these sum to balances().
-export type Source = { i: number; kind: 'bill' | 'settle'; cur: string; paid: number; share: number; net: number }
-export function sources(bills: Bill[], settlements: Settlement[], member: string): Source[] {
-  const out: Source[] = []
+// Who one member owes / is owed by, and from which bill. Inside a bill each person's share is owed to the
+// payers in proportion to what they paid; settlements are direct. Amounts: + the other person owes `member`.
+// Per currency, all of `member`'s amounts sum to their balance (exact with one payer; multi-payer bills can
+// be off by a minor unit or two from rounding). ponytail: good enough to explain, not used for money moves.
+export type Link = { other: string; i: number; kind: 'bill' | 'settle'; cur: string; amount: number }
+export function owedBetween(bills: Bill[], settlements: Settlement[], member: string): Link[] {
+  const out: Link[] = []
   bills.forEach((b, i) => {
-    const paid = paidBy(b).filter(([m]) => m === member).reduce((a, [, v]) => a + v, 0)
-    const share = allocate(b).filter((p) => (p.member_id === UNCLAIMED ? b.paid_by : p.member_id) === member).reduce((a, p) => a + p.total, 0)
-    if (paid || share) out.push({ i, kind: 'bill', cur: b.currency, paid, share, net: paid - share })
+    const paid = new Map<string, number>()
+    for (const [m, v] of paidBy(b)) paid.set(m, (paid.get(m) ?? 0) + v)
+    const share = new Map<string, number>()
+    for (const p of allocate(b)) {
+      const m = p.member_id === UNCLAIMED ? b.paid_by : p.member_id
+      share.set(m, (share.get(m) ?? 0) + p.total)
+    }
+    const net = new Map<string, number>()
+    for (const [c, sh] of share)
+      for (const [p, v] of splitExact(sh, paid)) {
+        if (c === p || (c !== member && p !== member) || !v) continue
+        const other = c === member ? p : c
+        net.set(other, (net.get(other) ?? 0) + (p === member ? v : -v))
+      }
+    for (const [other, amount] of net) if (amount) out.push({ other, i, kind: 'bill', cur: b.currency, amount })
   })
   settlements.forEach((s, i) => {
     const v = toMinor(s.amount, s.currency)
-    if (s.from_member === member) out.push({ i, kind: 'settle', cur: s.currency, paid: v, share: 0, net: v })
-    if (s.to_member === member) out.push({ i, kind: 'settle', cur: s.currency, paid: 0, share: v, net: -v })
+    if (s.from_member === member) out.push({ other: s.to_member, i, kind: 'settle', cur: s.currency, amount: v })
+    if (s.to_member === member) out.push({ other: s.from_member, i, kind: 'settle', cur: s.currency, amount: -v })
   })
   return out
 }

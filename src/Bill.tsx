@@ -61,7 +61,7 @@ export default function BillPage({ session }: { session: Session }) {
   const shares = allocate(bill)
   const mine = shares.find((p) => p.member_id === me?.id)
   const unclaimed = bill.bill_items.filter((i) => !i.item_shares.length)
-  const notYet = members.filter((m) => m.user_id && !bill.bill_items.some((i) => i.item_shares.some((s) => s.member_id === m.id)))
+  const notYet = active(members).filter((m) => m.user_id && !bill.bill_items.some((i) => i.item_shares.some((s) => s.member_id === m.id)))
 
   const setShare = async (item_id: string, member_id: string, weight: number) => {
     if (weight > 0) must(await sb.from('item_shares').upsert({ item_id, member_id, weight }))
@@ -71,7 +71,7 @@ export default function BillPage({ session }: { session: Session }) {
   const toggle = (i: ItemRow) => who && setShare(i.id, who, i.item_shares.some((s) => s.member_id === who) ? 0 : 1)
   const splitAll = async () => {
     if (!confirm('ติ๊กทุกคนในทุกรายการ (หารเท่ากัน)?')) return
-    must(await sb.from('item_shares').upsert(bill.bill_items.flatMap((i) => members.map((m) => ({ item_id: i.id, member_id: m.id, weight: 1 })))))
+    must(await sb.from('item_shares').upsert(bill.bill_items.flatMap((i) => active(members).map((m) => ({ item_id: i.id, member_id: m.id, weight: 1 })))))
     load(); toast('หารเท่ากันทุกคนแล้ว')
   }
   const remove = async () => {
@@ -176,7 +176,8 @@ export default function BillPage({ session }: { session: Session }) {
             )}
             {open === i.id && (
               <div className="stack">
-                {members.map((m) => {
+                {/* removed members only show where they already have a share, so it can be unticked */}
+                {members.filter((m) => !m.removed_at || i.item_shares.some((x) => x.member_id === m.id)).map((m) => {
                   const s = i.item_shares.find((x) => x.member_id === m.id)
                   return (
                     <div key={m.id} className="row">
