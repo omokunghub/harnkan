@@ -7,7 +7,7 @@ import { Avatar } from './Avatar'
 import { TypeIcon, tripDates, type Group } from './GroupSettings'
 import { ACTIVITY_COLS, ActivityLog, type Entry } from './Activity'
 import { toast } from './Toast'
-import { allocate, balances, fmt, inOne, memberNet, paidBy, shortName, simplify, sources, toMajor, toMinor, UNCLAIMED, type Bill, type Settlement } from './money'
+import { allocate, balances, fmt, inOne, memberNet, paidBy, shortName, owedBetween, simplify, toMajor, toMinor, UNCLAIMED, type Bill, type Settlement } from './money'
 
 type BillRow = Bill & { id: string; title: string; spent_on: string; created_at: string; image_path: string | null }
 type SettlementRow = Settlement & { id: string; slip_path: string | null; created_at: string }
@@ -118,7 +118,7 @@ export default function GroupPage({ session }: { session: Session }) {
           onClick={() => setPanel(panel === 'sources' ? '' : 'sources')}>ยอดมาจากไหน</button>
       </div>
 
-      {panel === 'sources' && <Sources bills={bills} settles={settles} members={active(members)} me={me?.id} name={you} bal={bal} />}
+      {panel === 'sources' && <Sources bills={bills} settles={settles} members={members} me={me?.id} name={you} bal={bal} />}
 
       {panel === 'pay' && (
         <section className="card" aria-label="ต้องโอนให้ใคร">
@@ -218,56 +218,69 @@ function SettleLine({ s, name, onDeleted }: { s: SettlementRow; name: (id: strin
   )
 }
 
-// Per-bill breakdown of one member's balance, so "why does X owe me" can be traced to the bills.
+// One member's balance split by person, then by bill: "you owe Ohm 400: dinner 300, taxi 100".
 function Sources({ bills, settles, members, me, name, bal }: {
   bills: BillRow[]; settles: SettlementRow[]; members: Member[]; me?: string; name: (id: string) => string
   bal: Map<string, Map<string, number>>
 }) {
-  const [who, setWho] = useState(me ?? members[0]?.id ?? '')
-  const list = sources(bills, settles, who)
-    .map((s) => {
-      const b = s.kind === 'bill' ? bills[s.i] : undefined, t = s.kind === 'settle' ? settles[s.i] : undefined
-      return { ...s, b, t, date: b?.spent_on ?? new Date(t!.created_at).toLocaleDateString('sv'), at: (b ?? t)!.created_at }
-    })
-    .sort((a, b) => b.date.localeCompare(a.date) || +new Date(b.at) - +new Date(a.at))
+  const [who, setWho] = useState(me ?? active(members)[0]?.id ?? '')
+  const links = owedBetween(bills, settles, who)
+  const people = [...new Set(links.map((l) => l.other))].map((other) => {
+    const ls = links.filter((l) => l.other === other)
+      .map((l) => ({ ...l, b: l.kind === 'bill' ? bills[l.i] : undefined, t: l.kind === 'settle' ? settles[l.i] : undefined }))
+      .map((l) => ({ ...l, date: l.b?.spent_on ?? new Date(l.t!.created_at).toLocaleDateString('sv') }))
+      .sort((a, b) => b.date.localeCompare(a.date))
+    const net = new Map<string, number>()
+    for (const l of ls) net.set(l.cur, (net.get(l.cur) ?? 0) + l.amount)
+    return { other, ls, net: [...net].filter(([, v]) => v) }
+  }).sort((a, b) => Math.abs(b.net[0]?.[1] ?? 0) - Math.abs(a.net[0]?.[1] ?? 0))
   const totals = [...bal].map(([cur, net]) => [cur, net.get(who) ?? 0] as const).filter(([, v]) => v)
-  const sign = (v: number, cur: string) => (v > 0 ? '+' : '−') + fmt(Math.abs(v), cur)
-  const nm = name(who)
+  const nm = name(who), self = who === me
+  const owesLabel = (v: number, other: string) => (v > 0 ? `${name(other)} ติด${nm}` : `${nm}ติด ${name(other)}`)
+  const day = (d: string) => new Date(d).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })
   return (
-    <section className="card stack" aria-label="ยอดมาจากบิลไหน">
+    <section className="card stack" aria-label="ยอดมาจากใคร บิลไหน">
       <div className="tabs" role="group" aria-label="ดูยอดของ">
-        {members.map((m) => (
+        {active(members).map((m) => (
           <button key={m.id} className={`pill ${m.id === who ? 'on' : ''}`} aria-pressed={m.id === who} onClick={() => setWho(m.id)}>
             {name(m.id)}
           </button>
         ))}
       </div>
-      <p className="muted">แต่ละบิล: <b>จ่ายไป − ส่วนที่{nm}ใช้</b> = ยอดที่{nm}ได้คืน (+) หรือติดอยู่ (−) รวมทุกบิลในกลุ่ม</p>
-      {list.map((s) => {
-        const body = (
-          <>
-            <span className="grow">
-              <b>{s.b ? s.b.title : s.net > 0 ? `${nm}โอนให้ ${name(s.t!.to_member)}` : `${name(s.t!.from_member)} โอนให้${nm}`}</b>
-              <small className="muted">
-                {new Date(s.date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })} · {s.b
-                  ? [s.paid && `จ่ายไป ${fmt(s.paid, s.cur)}`, `ส่วนที่ใช้ ${fmt(s.share, s.cur)}`].filter(Boolean).join(' − ')
-                  : 'คืนเงินแล้ว'}
-              </small>
-            </span>
-            <b className={`right ${s.net > 0 ? 'good' : s.net < 0 ? 'owe' : 'muted'}`}>{s.net ? sign(s.net, s.cur) : '0'}</b>
-          </>
-        )
-        return s.b ? <Link key={'b' + s.b.id} className="line" to={`/b/${s.b.id}`}>{body}</Link>
-          : <div key={'s' + s.t!.id + s.net} className="line">{body}</div>
-      })}
-      {!list.length && <p className="muted">{nm}ยังไม่มีบิลในกลุ่มนี้</p>}
-      {totals.map(([cur, v]) => (
-        <p key={cur} className="row"><b>รวม{totals.length > 1 ? ` (${cur})` : ''}</b>
-          <b className={v > 0 ? 'good' : 'owe'}>{sign(v, cur)} {v > 0 ? 'ได้คืน' : 'ติดอยู่'}</b></p>
+      <p className="row"><b>{self ? 'ยอดของคุณ' : `ยอดของ ${nm}`}</b>
+        {totals.length ? <span>{totals.map(([cur, v]) => (
+          <b key={cur} className={v > 0 ? 'good' : 'owe'}> {v > 0 ? 'ได้คืน' : 'ติดอยู่'} {fmt(Math.abs(v), cur)}</b>
+        ))}</span> : <b className="good">เคลียร์แล้ว</b>}
+      </p>
+      <p className="muted">มาจากคนเหล่านี้ กดชื่อเพื่อดูว่ามาจากบิลไหน</p>
+      {people.map(({ other, ls, net }) => (
+        <details key={other} className="owed">
+          <summary>
+            <Avatar member={members.find((m) => m.id === other)} size={32} />
+            <span className="grow">{net.length ? owesLabel(net[0][1], other) : `${name(other)} · เคลียร์แล้ว`}</span>
+            {net.map(([cur, v]) => <b key={cur} className={v > 0 ? 'good' : 'owe'}>{fmt(Math.abs(v), cur)}</b>)}
+            <ChevronRight size={18} aria-hidden className="chev" />
+          </summary>
+          {ls.map((l) => {
+            const body = (
+              <>
+                <span className="grow">
+                  <b>{l.b ? l.b.title : l.amount > 0 ? `${nm}โอนคืนให้` : `${name(other)} โอนคืนให้`}</b>
+                  <small className="muted">{day(l.date)} · {l.b
+                    ? (l.amount > 0 ? `${nm}จ่ายแทน ${name(other)}` : `${name(other)} จ่ายแทน${nm}`)
+                    : 'โอนคืนแล้ว'}</small>
+                </span>
+                <b className={`right ${l.amount > 0 ? 'good' : 'owe'}`}>{l.amount > 0 ? '+' : '−'}{fmt(Math.abs(l.amount), l.cur)}</b>
+              </>
+            )
+            return l.b ? <Link key={'b' + l.b.id} className="line" to={`/b/${l.b.id}`}>{body}</Link>
+              : <div key={'s' + l.t!.id} className="line">{body}</div>
+          })}
+        </details>
       ))}
-      {list.length > 0 && !totals.length && <p className="row"><b>รวม</b><b className="good">เคลียร์แล้ว</b></p>}
-      <p className="muted"><Info size={16} aria-hidden /> แอปรวบยอดให้โอนกันน้อยครั้งที่สุด
-        คนที่ต้องโอนให้{nm}จึงอาจไม่ได้ร่วมบิลเดียวกัน แต่ยอดรวมของทุกคนยังเท่าเดิม</p>
+      {!people.length && <p className="muted">{nm}ยังไม่มีบิลในกลุ่มนี้</p>}
+      <p className="muted"><Info size={16} aria-hidden /> + คือเขาติด{nm} − คือ{nm}ติดเขา
+        ส่วนปุ่ม "โอนคืน" จะรวบยอดให้โอนกันน้อยครั้งที่สุด จึงอาจให้โอนกับคนที่ไม่ได้ร่วมบิลเดียวกัน แต่ยอดรวมเท่ากัน</p>
     </section>
   )
 }

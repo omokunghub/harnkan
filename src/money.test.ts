@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { allocate, applyRates, balances, checkReceipt, convertNet, detectSplit, inOne, memberNet, shortName, simplify, sources, splitExact, splitWeights, UNCLAIMED, type Bill } from './money'
+import { allocate, applyRates, balances, checkReceipt, convertNet, detectSplit, inOne, memberNet, shortName, owedBetween, simplify, splitExact, splitWeights, UNCLAIMED, type Bill } from './money'
 
 const sh = (...ms: string[]) => ms.map((member_id) => ({ member_id, weight: 1 }))
 const bill = (p: Partial<Bill>): Bill => ({
@@ -154,16 +154,23 @@ test('a trip paid back in another currency counts as clear', () => {
   expect(inOne(new Map([['THB', new Map([['a', 5]])]]), 'THB')?.get('a')).toBe(5) // one currency needs no rates
 })
 
-test('sources: per-bill breakdown sums to the balance', () => {
+test('owedBetween: who owes whom, per bill', () => {
   const b1 = bill({ paid_by: 'a', grand_total: 300, bill_items: [{ line_total: 300, item_shares: sh('a', 'b', 'c') }] })
   const b2 = bill({ paid_by: 'b', grand_total: 200, bill_items: [{ line_total: 100, item_shares: sh('c') }, { line_total: 100, item_shares: [] }] })
   const st = [{ currency: 'THB', from_member: 'c', to_member: 'a', amount: 50 }]
   const bal = balances([b1, b2], st).get('THB')!
-  for (const m of ['a', 'b', 'c']) expect(sources([b1, b2], st, m).reduce((x, s) => x + s.net, 0)).toBe(bal.get(m))
-  expect(sources([b1, b2], st, 'a')).toEqual([
-    { i: 0, kind: 'bill', cur: 'THB', paid: 30000, share: 10000, net: 20000 },
-    { i: 0, kind: 'settle', cur: 'THB', paid: 0, share: 5000, net: -5000 },
+  for (const m of ['a', 'b', 'c']) expect(owedBetween([b1, b2], st, m).reduce((x, l) => x + l.amount, 0)).toBe(bal.get(m))
+  // c ate 100 in b1 (a paid) and 100 in b2 (b paid; b's unclaimed 100 is b's own), then paid a back 50
+  expect(owedBetween([b1, b2], st, 'c')).toEqual([
+    { other: 'a', i: 0, kind: 'bill', cur: 'THB', amount: -10000 },
+    { other: 'b', i: 1, kind: 'bill', cur: 'THB', amount: -10000 },
+    { other: 'a', i: 0, kind: 'settle', cur: 'THB', amount: 5000 },
   ])
-  // unclaimed item counts as the payer's own share
-  expect(sources([b2], [], 'b')).toEqual([{ i: 0, kind: 'bill', cur: 'THB', paid: 20000, share: 10000, net: 10000 }])
+  // two payers: b's share goes to a and c by what they paid (200 : 100)
+  const mp = bill({ paid_by: 'a', grand_total: 300, bill_payers: [{ member_id: 'a', amount: 200 }, { member_id: 'c', amount: 100 }],
+    bill_items: [{ line_total: 300, item_shares: sh('b') }] })
+  expect(owedBetween([mp], [], 'b')).toEqual([
+    { other: 'a', i: 0, kind: 'bill', cur: 'THB', amount: -20000 },
+    { other: 'c', i: 0, kind: 'bill', cur: 'THB', amount: -10000 },
+  ])
 })
