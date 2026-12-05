@@ -10,7 +10,7 @@ import { toast } from './Toast'
 import { CropEditor, CropView, type Box } from './Crop'
 
 type ItemRow = Item & { id: string; name: string; name_translated: string | null; position: number; qty: number; details: string | null; crop: Box | null; crop_angle: number }
-type BillRow = Omit<Bill, 'bill_items'> & { id: string; group_id: string; title: string; image_path: string | null; bill_items: ItemRow[] }
+type BillRow = Omit<Bill, 'bill_items'> & { id: string; group_id: string; title: string; image_path: string | null; created_at: string; created_by: string; bill_items: ItemRow[] }
 type Comment = { id: string; member_id: string; body: string; created_at: string }
 
 export default function BillPage({ session }: { session: Session }) {
@@ -57,6 +57,7 @@ export default function BillPage({ session }: { session: Session }) {
   const mem = (mid: string) => members.find((m) => m.id === mid)
   const name = (mid: string) => shortName(memberName(mem(mid)))
   const payer = members.find((m) => m.id === bill.paid_by)
+  const creator = members.find((m) => m.user_id === bill.created_by)
   const payers = paidBy(bill)
   const shares = allocate(bill)
   const mine = shares.find((p) => p.member_id === me?.id)
@@ -111,6 +112,8 @@ export default function BillPage({ session }: { session: Session }) {
           ? payers.map(([m, v]) => <span key={m} className="who"><Avatar member={mem(m)} size={24} />{name(m)} จ่าย {fmt(v, cur)}</span>)
           : <span className="who"><Avatar member={payer} size={24} />{name(bill.paid_by)} จ่าย {fmt(toMinor(bill.grand_total, cur), cur)}</span>} <Pencil size={14} aria-hidden />
       </Link>
+      <p className="muted">เพิ่มเมื่อ {new Date(bill.created_at).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' })} น.
+        {creator && <> โดย {name(creator.id)}</>}</p>
       {img && <a href={img} target="_blank"><img className="receipt" src={img} alt="ใบเสร็จ" /></a>}
 
       {!simple && <>
