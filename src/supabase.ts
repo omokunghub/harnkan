@@ -66,6 +66,14 @@ export function must<T>(r: { data: T; error: { message: string } | null }) {
   return r.data as NonNullable<T>
 }
 
+// Default currency for a new bill: the one you used last (any trip), else the trip's, else THB.
+export async function defaultCurrency(userId: string, groupId: string) {
+  const [{ data: last }, { data: g }] = await Promise.all([
+    sb.from('bills').select('currency').eq('created_by', userId).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+    sb.from('groups').select('currency').eq('id', groupId).single(),
+  ])
+  return (last?.currency ?? g?.currency ?? 'THB') as string
+}
 export const CURRENCIES = ['THB', 'JPY', 'KRW', 'CNY', 'TWD', 'HKD', 'SGD', 'MYR', 'VND', 'USD', 'EUR', 'GBP', 'AUD']
 
 // Daily FX rates into `to` (1 unit of X = rates[X] `to`), from the ECB via frankfurter.dev. Cached per day in the browser.

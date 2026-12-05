@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Camera as CameraIcon, Images, ScanText, TriangleAlert, X } from 'lucide-react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
-import { active, BILL_COLS, CURRENCIES, type Member, MEMBER_COLS, memberName, must, sb, stitch } from './supabase'
+import { active, BILL_COLS, CURRENCIES, defaultCurrency, type Member, MEMBER_COLS, memberName, must, sb, stitch } from './supabase'
 import { CropView, cleanBox, type Box } from './Crop'
 import { Camera, canUseCamera } from './Camera'
 import { FormHeader } from './FormHeader'
@@ -56,6 +56,9 @@ export default function NewBill({ session }: { session: Session }) {
         .map(({ id, name, name_translated, qty, line_total, details, crop }: Row) => ({ id, name, name_translated: name_translated ?? '', qty, line_total, details: details ?? '', crop })))
     })
   }, [editing])
+  useEffect(() => {
+    if (groupId && !editing) defaultCurrency(session.user.id, groupId).then((currency) => setF((f) => ({ ...f, currency })))
+  }, [groupId, editing, session.user.id])
   useEffect(() => {
     if (!groupId) return
     sb.from('members').select(MEMBER_COLS).eq('group_id', groupId).then((r) => {
