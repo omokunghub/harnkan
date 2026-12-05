@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { ScanText } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
-import { active, BILL_COLS, CURRENCIES, MEMBER_COLS, memberName, must, sb, type Member } from './supabase'
+import { active, BILL_COLS, CURRENCIES, defaultCurrency, MEMBER_COLS, memberName, must, sb, type Member } from './supabase'
 import { Avatar } from './Avatar'
 import { FormHeader } from './FormHeader'
 import { checkPayers, mainPayer, PayerPicker, payerLabel, savePayers } from './Payers'
@@ -51,8 +51,8 @@ export default function AddExpense({ session }: { session: Session }) {
     })
   }, [groupId, session.user.id])
   useEffect(() => {
-    if (groupId && !editing) sb.from('groups').select('currency').eq('id', groupId).single().then((r) => r.data && setF((f) => ({ ...f, currency: r.data.currency })))
-  }, [groupId, editing])
+    if (groupId && !editing) defaultCurrency(session.user.id, groupId).then((currency) => setF((f) => ({ ...f, currency })))
+  }, [groupId, editing, session.user.id])
 
   const cur = /^[A-Z]{3}$/.test(f.currency) ? f.currency : 'THB'
   const total = Number(f.amount) || 0

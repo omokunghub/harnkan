@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Camera as CameraIcon, Images, ScanText, TriangleAlert, X } from 'lucide-react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
-import { active, BILL_COLS, CURRENCIES, type Member, MEMBER_COLS, memberName, must, sb, stitch } from './supabase'
+import { active, BILL_COLS, CURRENCIES, defaultCurrency, type Member, MEMBER_COLS, memberName, must, sb, stitch } from './supabase'
 import { CropView, cleanBox, type Box } from './Crop'
 import { Camera, canUseCamera } from './Camera'
 import { FormHeader } from './FormHeader'
@@ -20,6 +20,10 @@ const toBase64 = (b: Blob) =>
     r.readAsDataURL(b)
   })
 
+const today = () => new Date().toLocaleDateString('sv') // YYYY-MM-DD in local time
+// AI-read date: a real YYYY-MM-DD within a year of today (guards against a misread year)
+const receiptDate = (d?: string | null) => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) && Math.abs(Date.parse(d) - Date.now()) < 366 * 864e5
+
 export default function NewBill({ session }: { session: Session }) {
   const params = useParams() as { id: string }
   const editing = location.pathname.startsWith('/b/') ? params.id : null
@@ -27,7 +31,7 @@ export default function NewBill({ session }: { session: Session }) {
   const nav = useNavigate()
   const [groupId, setGroupId] = useState(editing ? '' : params.id)
   const [members, setMembers] = useState<Member[]>([])
-  const [f, setF] = useState({ title: '', currency: 'THB', paid_by: '', service_charge: 0, vat: 0, vat_included: false, discount: 0 })
+  const [f, setF] = useState({ title: '', currency: 'THB', paid_by: '', service_charge: 0, vat: 0, vat_included: false, discount: 0, spent_on: today(), spent_time: '' })
   const [grand, setGrand] = useState('') // '' = auto from items + SC + VAT − discount
   const [items, setItems] = useState<Row[]>(q.get('manual') ? [newRow('ค่าใช้จ่าย')] : [])
   const [printedSubtotal, setPrintedSubtotal] = useState<number | null>(null)
@@ -51,11 +55,14 @@ export default function NewBill({ session }: { session: Session }) {
       const b = must(r)
       setGroupId(b.group_id); setImagePath(b.image_path); setGrand(String(b.grand_total))
       setPayers(Object.fromEntries(b.bill_payers.map((p: { member_id: string; amount: number }) => [p.member_id, p.amount])))
-      setF({ title: b.title, currency: b.currency, paid_by: b.paid_by, service_charge: b.service_charge, vat: b.vat, vat_included: b.vat_included, discount: b.discount })
+      setF({ title: b.title, currency: b.currency, paid_by: b.paid_by, service_charge: b.service_charge, vat: b.vat, vat_included: b.vat_included, discount: b.discount, spent_on: b.spent_on, spent_time: b.spent_time?.slice(0, 5) ?? '' })
       setItems(b.bill_items.sort((x: { position: number }, y: { position: number }) => x.position - y.position)
         .map(({ id, name, name_translated, qty, line_total, details, crop }: Row) => ({ id, name, name_translated: name_translated ?? '', qty, line_total, details: details ?? '', crop })))
     })
   }, [editing])
+  useEffect(() => {
+    if (groupId && !editing) defaultCurrency(session.user.id, groupId).then((currency) => setF((f) => ({ ...f, currency })))
+  }, [groupId, editing, session.user.id])
   useEffect(() => {
     if (!groupId) return
     sb.from('members').select(MEMBER_COLS).eq('group_id', groupId).then((r) => {
@@ -90,6 +97,8 @@ export default function NewBill({ session }: { session: Session }) {
         vat: d.vat?.amount ?? 0,
         vat_included: d.vat?.included ?? false,
         discount: d.discount ?? 0,
+        ...(receiptDate(d.date) && { spent_on: d.date }),
+        ...(/^\d{2}:\d{2}$/.test(d.time ?? '') && { spent_time: d.time }),
       }))
       setGrand(String(d.grand_total ?? ''))
       setPrintedSubtotal(d.subtotal ?? null)
@@ -128,7 +137,7 @@ export default function NewBill({ session }: { session: Session }) {
     setBusy(true); setSaveErr('')
     setSaving(blob && !imagePath ? 'กำลังอัปโหลดรูปใบเสร็จ…' : 'กำลังบันทึก…')
     const billId = editing ?? crypto.randomUUID()
-    const row = { ...f, paid_by: mainPayer(payers, f.paid_by), currency: cur, grand_total: grandTotal, group_id: groupId, image_path: imagePath }
+    const row = { ...f, spent_time: f.spent_time || null, paid_by: mainPayer(payers, f.paid_by), currency: cur, grand_total: grandTotal, group_id: groupId, image_path: imagePath }
     const itemRows = items.map((i, position) => ({ ...i, bill_id: billId, position }))
     try {
       if (blob && !imagePath) {
@@ -213,6 +222,11 @@ export default function NewBill({ session }: { session: Session }) {
                 {[...new Set([f.currency, ...CURRENCIES])].map((c) => <option key={c}>{c}</option>)}
               </select>
             </label>
+          </div>
+
+          <div className="row">
+            <label>วันที่<input type="date" required value={f.spent_on} onChange={(e) => setF({ ...f, spent_on: e.target.value })} /></label>
+            <label>เวลา<input type="time" value={f.spent_time} onChange={(e) => setF({ ...f, spent_time: e.target.value })} /></label>
           </div>
 
           {showPayers && (
