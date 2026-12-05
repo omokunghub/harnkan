@@ -15,6 +15,8 @@ const schema = {
   type: 'OBJECT',
   properties: {
     merchant: { type: 'STRING', nullable: true },
+    date: { type: 'STRING', nullable: true, description: 'Gregorian YYYY-MM-DD' },
+    time: { type: 'STRING', nullable: true, description: '24-hour HH:MM' },
     currency: { type: 'STRING', description: 'ISO 4217 code, e.g. THB, JPY' },
     items: {
       type: 'ARRAY',
@@ -51,6 +53,7 @@ const prompt = (lang: string) => `Extract this receipt.
 - vat: the VAT/tax line (rate in percent, e.g. 7). included=true when the receipt says prices already include VAT (e.g. "VAT included", "รวมภาษีมูลค่าเพิ่ม", "内税", "税込"), false when VAT is added on top.
 - discount: total discount as a positive number.
 - grand_total: the final amount paid.
+- date / time: when the purchase happened, as printed (date as YYYY-MM-DD, time as 24-hour HH:MM). Convert other calendars to Gregorian: Thai Buddhist year minus 543 (2569 → 2026), Japanese era 令和 N年 → 2018+N. Prefer the sale/payment time over a print or check-in time. null when not printed.
 - name_translated: the item name translated to ${lang}. Keep it short like a menu.`
 
 Deno.serve(async (req) => {

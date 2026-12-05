@@ -10,7 +10,7 @@ import { toast } from './Toast'
 import { CropEditor, CropView, type Box } from './Crop'
 
 type ItemRow = Item & { id: string; name: string; name_translated: string | null; position: number; qty: number; details: string | null; crop: Box | null; crop_angle: number }
-type BillRow = Omit<Bill, 'bill_items'> & { id: string; group_id: string; title: string; image_path: string | null; created_at: string; created_by: string; bill_items: ItemRow[] }
+type BillRow = Omit<Bill, 'bill_items'> & { id: string; group_id: string; title: string; image_path: string | null; created_at: string; created_by: string; spent_on: string; spent_time: string | null; bill_items: ItemRow[] }
 type Comment = { id: string; member_id: string; body: string; created_at: string }
 
 export default function BillPage({ session }: { session: Session }) {
@@ -112,6 +112,8 @@ export default function BillPage({ session }: { session: Session }) {
           ? payers.map(([m, v]) => <span key={m} className="who"><Avatar member={mem(m)} size={24} />{name(m)} จ่าย {fmt(v, cur)}</span>)
           : <span className="who"><Avatar member={payer} size={24} />{name(bill.paid_by)} จ่าย {fmt(toMinor(bill.grand_total, cur), cur)}</span>} <Pencil size={14} aria-hidden />
       </Link>
+      <p className="muted">วันที่ในบิล {new Date(`${bill.spent_on}T00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })}
+        {bill.spent_time && <> {bill.spent_time.slice(0, 5)} น.</>}</p>
       <p className="muted">เพิ่มเมื่อ {new Date(bill.created_at).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' })} น.
         {creator && <> โดย {name(creator.id)}</>}</p>
       {img && <a href={img} target="_blank"><img className="receipt" src={img} alt="ใบเสร็จ" /></a>}

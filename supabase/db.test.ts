@@ -335,6 +335,18 @@ test('any member can add a friend from another trip without a link', async () =>
   expect((await as(C, `select email from list_friends($1) where id = $2`, [g3, A]))[0].email).toBe('a@x.test') // admin sees emails
 })
 
+test('a bill keeps the time printed on its receipt, and edits to it are logged', async () => {
+  const { q, as } = await setup()
+  const [{ id: g }] = await as(A, `select create_group('trip') as id`)
+  const [{ id: mA }] = await q(`select id from members where user_id = $1`, [A])
+  const [{ id: bill, spent_time }] = await as(A, `insert into bills (group_id, paid_by, title, grand_total) values ($1, $2, 'Ramen', 1200) returning id, spent_time`, [g, mA])
+  expect(spent_time).toBeNull() // not printed / not entered
+  await as(A, `update bills set spent_on = '2026-12-04', spent_time = '21:35' where id = $1`, [bill])
+  expect(await q(`select spent_on::text, spent_time::text from bills where id = $1`, [bill])).toEqual([{ spent_on: '2026-12-04', spent_time: '21:35:00' }])
+  const [{ detail }] = await q(`select detail from activity where action = 'bill_update'`)
+  expect(Object.keys(detail.changes)).toEqual(expect.arrayContaining(['spent_on', 'spent_time']))
+})
+
 test('admin monitor sees every user and trip, read-only; nobody else sees anything', async () => {
   const { q, as } = await setup()
   await q(`insert into app_admins (user_id) values ($1)`, [A])
