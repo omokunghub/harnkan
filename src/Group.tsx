@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Banknote, CalendarDays, ChevronRight, CircleCheck, NotebookPen, Plus, ReceiptText, Settings, Trash2, Users } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Banknote, Info, CalendarDays, ChevronRight, CircleCheck, NotebookPen, Plus, ReceiptText, Settings, Trash2, Users } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
 import { active, BILL_COLS, MEMBER_COLS, memberName, must, sb, useRates, useSignedUrl, type Member } from './supabase'
@@ -7,7 +7,7 @@ import { Avatar } from './Avatar'
 import { TypeIcon, tripDates, type Group } from './GroupSettings'
 import { ACTIVITY_COLS, ActivityLog, type Entry } from './Activity'
 import { toast } from './Toast'
-import { allocate, balances, fmt, inOne, memberNet, paidBy, shortName, simplify, toMajor, toMinor, UNCLAIMED, type Bill, type Settlement } from './money'
+import { allocate, balances, fmt, inOne, memberNet, paidBy, shortName, simplify, sources, toMajor, toMinor, UNCLAIMED, type Bill, type Settlement } from './money'
 
 type BillRow = Bill & { id: string; title: string; spent_on: string; created_at: string; image_path: string | null }
 type SettlementRow = Settlement & { id: string; slip_path: string | null; created_at: string }
@@ -20,7 +20,7 @@ export default function GroupPage({ session }: { session: Session }) {
   const [bills, setBills] = useState<BillRow[]>([])
   const [settles, setSettles] = useState<SettlementRow[]>([])
   const [log, setLog] = useState<Entry[]>([])
-  const [panel, setPanel] = useState<'' | 'balances' | 'pay'>('')
+  const [panel, setPanel] = useState<'' | 'balances' | 'pay' | 'sources'>('')
   const [viewCur, setViewCur] = useState<string>()
 
   // ponytail: loads every bill of the group to compute balances; paginate if a group reaches thousands of bills
@@ -114,7 +114,11 @@ export default function GroupPage({ session }: { session: Session }) {
           onClick={() => setPanel(panel === 'pay' ? '' : 'pay')}>โอนคืน</button>
         <button className={panel === 'balances' ? '' : 'ghost'} aria-expanded={panel === 'balances'}
           onClick={() => setPanel(panel === 'balances' ? '' : 'balances')}>ยอดคงเหลือ</button>
+        <button className={panel === 'sources' ? '' : 'ghost'} aria-expanded={panel === 'sources'}
+          onClick={() => setPanel(panel === 'sources' ? '' : 'sources')}>ยอดมาจากไหน</button>
       </div>
+
+      {panel === 'sources' && <Sources bills={bills} settles={settles} members={active(members)} me={me?.id} name={you} bal={bal} />}
 
       {panel === 'pay' && (
         <section className="card" aria-label="ต้องโอนให้ใคร">
@@ -211,5 +215,59 @@ function SettleLine({ s, name, onDeleted }: { s: SettlementRow; name: (id: strin
       {slip && <a className="right" href={slip} target="_blank">สลิป</a>}
       <button className="icon-btn" aria-label="ลบรายการโอนนี้" onClick={del}><Trash2 size={18} /></button>
     </div>
+  )
+}
+
+// Per-bill breakdown of one member's balance, so "why does X owe me" can be traced to the bills.
+function Sources({ bills, settles, members, me, name, bal }: {
+  bills: BillRow[]; settles: SettlementRow[]; members: Member[]; me?: string; name: (id: string) => string
+  bal: Map<string, Map<string, number>>
+}) {
+  const [who, setWho] = useState(me ?? members[0]?.id ?? '')
+  const list = sources(bills, settles, who)
+    .map((s) => {
+      const b = s.kind === 'bill' ? bills[s.i] : undefined, t = s.kind === 'settle' ? settles[s.i] : undefined
+      return { ...s, b, t, date: b?.spent_on ?? new Date(t!.created_at).toLocaleDateString('sv'), at: (b ?? t)!.created_at }
+    })
+    .sort((a, b) => b.date.localeCompare(a.date) || +new Date(b.at) - +new Date(a.at))
+  const totals = [...bal].map(([cur, net]) => [cur, net.get(who) ?? 0] as const).filter(([, v]) => v)
+  const sign = (v: number, cur: string) => (v > 0 ? '+' : '−') + fmt(Math.abs(v), cur)
+  const nm = name(who)
+  return (
+    <section className="card stack" aria-label="ยอดมาจากบิลไหน">
+      <div className="tabs" role="group" aria-label="ดูยอดของ">
+        {members.map((m) => (
+          <button key={m.id} className={`pill ${m.id === who ? 'on' : ''}`} aria-pressed={m.id === who} onClick={() => setWho(m.id)}>
+            {name(m.id)}
+          </button>
+        ))}
+      </div>
+      <p className="muted">แต่ละบิล: <b>จ่ายไป − ส่วนที่{nm}ใช้</b> = ยอดที่{nm}ได้คืน (+) หรือติดอยู่ (−) รวมทุกบิลในกลุ่ม</p>
+      {list.map((s) => {
+        const body = (
+          <>
+            <span className="grow">
+              <b>{s.b ? s.b.title : s.net > 0 ? `${nm}โอนให้ ${name(s.t!.to_member)}` : `${name(s.t!.from_member)} โอนให้${nm}`}</b>
+              <small className="muted">
+                {new Date(s.date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })} · {s.b
+                  ? [s.paid && `จ่ายไป ${fmt(s.paid, s.cur)}`, `ส่วนที่ใช้ ${fmt(s.share, s.cur)}`].filter(Boolean).join(' − ')
+                  : 'คืนเงินแล้ว'}
+              </small>
+            </span>
+            <b className={`right ${s.net > 0 ? 'good' : s.net < 0 ? 'owe' : 'muted'}`}>{s.net ? sign(s.net, s.cur) : '0'}</b>
+          </>
+        )
+        return s.b ? <Link key={'b' + s.b.id} className="line" to={`/b/${s.b.id}`}>{body}</Link>
+          : <div key={'s' + s.t!.id + s.net} className="line">{body}</div>
+      })}
+      {!list.length && <p className="muted">{nm}ยังไม่มีบิลในกลุ่มนี้</p>}
+      {totals.map(([cur, v]) => (
+        <p key={cur} className="row"><b>รวม{totals.length > 1 ? ` (${cur})` : ''}</b>
+          <b className={v > 0 ? 'good' : 'owe'}>{sign(v, cur)} {v > 0 ? 'ได้คืน' : 'ติดอยู่'}</b></p>
+      ))}
+      {list.length > 0 && !totals.length && <p className="row"><b>รวม</b><b className="good">เคลียร์แล้ว</b></p>}
+      <p className="muted"><Info size={16} aria-hidden /> แอปรวบยอดให้โอนกันน้อยครั้งที่สุด
+        คนที่ต้องโอนให้{nm}จึงอาจไม่ได้ร่วมบิลเดียวกัน แต่ยอดรวมของทุกคนยังเท่าเดิม</p>
+    </section>
   )
 }

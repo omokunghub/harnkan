@@ -192,3 +192,21 @@ export function convertNet(byCur: Map<string, Map<string, number>>, to: string, 
   }
   return out
 }
+
+// Where one member's balance comes from: each bill/settlement that moves it, in its own currency.
+// net = paid − share (bills) or ±amount (settlements); per currency these sum to balances().
+export type Source = { i: number; kind: 'bill' | 'settle'; cur: string; paid: number; share: number; net: number }
+export function sources(bills: Bill[], settlements: Settlement[], member: string): Source[] {
+  const out: Source[] = []
+  bills.forEach((b, i) => {
+    const paid = paidBy(b).filter(([m]) => m === member).reduce((a, [, v]) => a + v, 0)
+    const share = allocate(b).filter((p) => (p.member_id === UNCLAIMED ? b.paid_by : p.member_id) === member).reduce((a, p) => a + p.total, 0)
+    if (paid || share) out.push({ i, kind: 'bill', cur: b.currency, paid, share, net: paid - share })
+  })
+  settlements.forEach((s, i) => {
+    const v = toMinor(s.amount, s.currency)
+    if (s.from_member === member) out.push({ i, kind: 'settle', cur: s.currency, paid: v, share: 0, net: v })
+    if (s.to_member === member) out.push({ i, kind: 'settle', cur: s.currency, paid: 0, share: v, net: -v })
+  })
+  return out
+}
