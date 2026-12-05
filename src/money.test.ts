@@ -105,6 +105,12 @@ test('several payers: credits follow what each actually paid', () => {
   expect(Object.fromEntries(balances([b], []).get('THB')!)).toEqual({ a: 10000, b: 0, c: -10000 })
 })
 
+test('¥2,700 bill, one paid ¥2,600 and one ¥100: the ¥100 payer owes ¥100 less than someone who paid nothing', () => {
+  const b = bill({ currency: 'JPY', paid_by: 'a', grand_total: 2700, bill_payers: [{ member_id: 'a', amount: 2600 }, { member_id: 'b', amount: 100 }],
+    bill_items: [{ line_total: 2700, item_shares: sh('a', 'b', 'c') }] })
+  expect(Object.fromEntries(balances([b], []).get('JPY')!)).toEqual({ a: 1700, b: -800, c: -900 })
+})
+
 test('convert balances to one currency (estimate)', () => {
   const jp = bill({ currency: 'JPY', paid_by: 'a', grand_total: 1000, bill_items: [{ line_total: 1000, item_shares: sh('a', 'b') }] })
   const th = bill({ paid_by: 'b', grand_total: 100, bill_items: [{ line_total: 100, item_shares: sh('a', 'b') }] })

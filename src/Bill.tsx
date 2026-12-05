@@ -61,6 +61,10 @@ export default function BillPage({ session }: { session: Session }) {
   const payers = paidBy(bill)
   const shares = allocate(bill)
   const mine = shares.find((p) => p.member_id === me?.id)
+  // Share eaten vs paid on this bill; a payer who ate nothing still gets a row.
+  const paidMap = new Map(payers)
+  const rows = [...shares, ...payers.filter(([m]) => !shares.some((p) => p.member_id === m)).map(([member_id]) => ({ member_id, net: 0, sc: 0, vat: 0, discount: 0, total: 0 }))]
+    .map((p) => ({ ...p, paid: paidMap.get(p.member_id) ?? 0 }))
   const unclaimed = bill.bill_items.filter((i) => !i.item_shares.length)
   const notYet = active(members).filter((m) => m.user_id && !bill.bill_items.some((i) => i.item_shares.some((s) => s.member_id === m.id)))
 
@@ -206,22 +210,24 @@ export default function BillPage({ session }: { session: Session }) {
 
       {cropFor && img && <CropEditor src={img} box={cropFor.crop} angle={cropFor.crop_angle} onSave={saveCrop} onClose={() => setCropFor(undefined)} />}
 
-      <h2>แต่ละคนจ่าย</h2>
+      <h2>ส่วนของแต่ละคน</h2>
       <div className="table-wrap">
         <table>
-          <thead><tr><th></th>{taxed && <><th>ก่อน SC/VAT</th><th>SC</th><th>VAT</th></>}{bill.discount > 0 && <th>ส่วนลด</th>}<th>รวม</th></tr></thead>
+          <thead><tr><th></th>{taxed && <><th>ก่อน SC/VAT</th><th>SC</th><th>VAT</th></>}{bill.discount > 0 && <th>ส่วนลด</th>}<th>ส่วนที่กิน</th><th>จ่ายไป</th><th>สรุป</th></tr></thead>
           <tbody>
-            {shares.map((p) => (
+            {rows.map((p) => (
               <tr key={p.member_id} className={p.member_id === me?.id ? 'mine' : p.member_id === UNCLAIMED ? 'bad' : ''}>
                 <td>{p.member_id === UNCLAIMED ? 'ยังไม่มีคนเลือก' : <span className="who"><Avatar member={mem(p.member_id)} size={24} />{name(p.member_id)}</span>}</td>
                 {taxed && <><td>{fmt(p.net, cur)}</td><td>{fmt(p.sc, cur)}</td><td>{fmt(p.vat, cur)}</td></>}
                 {bill.discount > 0 && <td>−{fmt(p.discount, cur)}</td>}
-                <td><b>{fmt(p.total, cur)}</b></td>
+                <td>{fmt(p.total, cur)}</td>
+                <td>{p.paid ? fmt(p.paid, cur) : '–'}</td>
+                <td>{p.member_id === UNCLAIMED ? '' : <Net v={p.paid - p.total} cur={cur} />}</td>
               </tr>
             ))}
           </tbody>
           <tfoot><tr><th>รวม</th>{taxed && <><th>{fmt(shares.reduce((a, p) => a + p.net, 0), cur)}</th><th>{fmt(shares.reduce((a, p) => a + p.sc, 0), cur)}</th><th>{fmt(shares.reduce((a, p) => a + p.vat, 0), cur)}</th></>}
-            {bill.discount > 0 && <th>−{fmt(shares.reduce((a, p) => a + p.discount, 0), cur)}</th>}<th>{fmt(shares.reduce((a, p) => a + p.total, 0), cur)}</th></tr></tfoot>
+            {bill.discount > 0 && <th>−{fmt(shares.reduce((a, p) => a + p.discount, 0), cur)}</th>}<th>{fmt(shares.reduce((a, p) => a + p.total, 0), cur)}</th><th>{fmt(rows.reduce((a, p) => a + p.paid, 0), cur)}</th><th></th></tr></tfoot>
         </table>
       </div>
       {bill.vat_included && <p className="muted">ราคาในใบเสร็จรวม VAT แล้ว — ช่อง VAT คือส่วนที่รวมอยู่ ไม่ได้บวกเพิ่ม</p>}
@@ -256,4 +262,10 @@ function WeightInput({ label, value, onSave }: { label: string; value: number; o
   return <input aria-label={label} type="number" min="1" step="1" inputMode="numeric" className="narrow" value={v}
     onFocus={(e) => e.currentTarget.select()} onChange={(e) => setV(e.target.value)} onBlur={commit}
     onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+}
+
+// + gets money back, − still owes, for this bill alone.
+function Net({ v, cur }: { v: number; cur: string }) {
+  if (!v) return <span className="muted">ครบแล้ว</span>
+  return v > 0 ? <b className="good">ได้คืน {fmt(v, cur)}</b> : <b className="bad">ค้าง {fmt(-v, cur)}</b>
 }
