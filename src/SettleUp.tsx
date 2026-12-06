@@ -2,9 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import generatePayload from 'promptpay-qr'
 import QRCode from 'qrcode'
-import { FormHeader } from './FormHeader'
+import { FormHeader, useOnce } from './FormHeader'
 import { toast } from './Toast'
-import { CURRENCIES, MEMBER_COLS, memberName, must, sb, shrink, useSignedUrl, type Member } from './supabase'
+import { CURRENCIES, MEMBER_COLS, memberName, must, sb, shrink, useSignedUrl, type Member, uploaded } from './supabase'
 
 // The payee's own QR image (bank app, TrueMoney, foreign wallets). Amount must be typed in their app.
 export function PaymentQR({ path, amountText }: { path?: string | null; amountText?: string }) {
@@ -40,6 +40,8 @@ export default function SettleUp() {
   const [err, setErr] = useState('')
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false) // a slow slip upload invited a second tap → duplicate transfer
+  const [sid] = useState(() => crypto.randomUUID()) // same id on retry → no duplicate transfer
+  const once = useOnce()
 
   useEffect(() => {
     sb.from('members').select(MEMBER_COLS).eq('group_id', id).then((r) => {
@@ -49,18 +51,19 @@ export default function SettleUp() {
 
   const from = members.find((m) => m.id === f.from_member)
   const to = members.find((m) => m.id === f.to_member)
-  const save = async (e: FormEvent) => {
+  const save = (e: FormEvent) => {
     e.preventDefault()
-    if (busy) return
+    return once(saveTransfer)
+  }
+  const saveTransfer = async () => {
     setBusy(true); setErr('')
     try {
-      const sid = crypto.randomUUID()
       let slip_path = null
       if (slip) {
         slip_path = `${id}/slips/${sid}.jpg`
-        must(await sb.storage.from('receipts').upload(slip_path, await shrink(slip), { contentType: 'image/jpeg' }))
+        uploaded(await sb.storage.from('receipts').upload(slip_path, await shrink(slip), { contentType: 'image/jpeg' }))
       }
-      must(await sb.from('settlements').insert({ id: sid, group_id: id, ...f, amount: Number(f.amount), slip_path }))
+      must(await sb.from('settlements').upsert({ id: sid, group_id: id, ...f, amount: Number(f.amount), slip_path }))
       toast('บันทึกการโอนแล้ว')
       nav(`/g/${id}`, { replace: true })
     } catch (e) {
@@ -71,7 +74,7 @@ export default function SettleUp() {
 
   return (
     <main>
-      <FormHeader title="บันทึกการโอน" back={`/g/${id}`} formId="settle-form" dirty={dirty} disabled={busy || !from || !to} />
+      <FormHeader title="บันทึกการโอน" back={`/g/${id}`} formId="settle-form" busy={busy} dirty={dirty} disabled={!from || !to} />
       <form id="settle-form" onSubmit={save} onChange={() => setDirty(true)} className="stack">
         <p><b>{memberName(from)}</b> โอนให้ <b>{memberName(to)}</b></p>
         <div className="row">

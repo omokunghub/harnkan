@@ -18,6 +18,7 @@ export default function BillPage({ session }: { session: Session }) {
   const nav = useNavigate()
   const [bill, setBill] = useState<BillRow>()
   const [members, setMembers] = useState<Member[]>([])
+  const [splitWith, setSplitWith] = useState<Set<string>>() // open = choosing who splits the whole bill
   const [comments, setComments] = useState<Comment[]>([])
   const [open, setOpen] = useState<string>() // item whose "split with" editor is open
   const [text, setText] = useState('')
@@ -74,10 +75,14 @@ export default function BillPage({ session }: { session: Session }) {
     load()
   }
   const toggle = (i: ItemRow) => who && setShare(i.id, who, i.item_shares.some((s) => s.member_id === who) ? 0 : 1)
+  // Whole bill split equally between the chosen people: every item gets exactly them, weight 1.
   const splitAll = async () => {
-    if (!confirm('ติ๊กทุกคนในทุกรายการ (หารเท่ากัน)?')) return
-    must(await sb.from('item_shares').upsert(bill.bill_items.flatMap((i) => active(members).map((m) => ({ item_id: i.id, member_id: m.id, weight: 1 })))))
-    load(); toast('หารเท่ากันทุกคนแล้ว')
+    const ids = [...(splitWith ?? [])]
+    if (bill.bill_items.some((i) => i.item_shares.length) && !confirm(`ที่ติ๊กไว้แล้วจะถูกแทนที่ ทุกรายการจะหาร ${ids.length} คนนี้เท่ากัน?`)) return
+    const items = bill.bill_items.map((i) => i.id)
+    must(await sb.from('item_shares').upsert(items.flatMap((item_id) => ids.map((member_id) => ({ item_id, member_id, weight: 1 })))))
+    must(await sb.from('item_shares').delete().in('item_id', items).not('member_id', 'in', `(${ids.join(',')})`))
+    setSplitWith(undefined); load(); toast(`หารเท่ากัน ${ids.length} คนแล้ว`)
   }
   const remove = async () => {
     if (!confirm('ลบบิลนี้?')) return
@@ -125,6 +130,25 @@ export default function BillPage({ session }: { session: Session }) {
       {!simple && <>
       {unclaimed.length > 0 && <p className="bad">ยังไม่มีคนเลือก {unclaimed.length} รายการ</p>}
       {notYet.length > 0 && <p className="muted">ยังไม่ได้ติ๊ก: {notYet.map((m) => name(m.id)).join(', ')}</p>}
+      <button className="list-row" aria-expanded={!!splitWith} onClick={() => setSplitWith(splitWith ? undefined : new Set(active(members).map((m) => m.id)))}>
+        <span className="row-icon" aria-hidden><Users size={24} /></span>หารทั้งบิลเท่ากัน (เลือกคน)
+      </button>
+      {splitWith && (
+        <div className="card stack">
+          <div className="chips" role="group" aria-label="หารกับใคร">
+            {active(members).map((m) => {
+              const on = splitWith.has(m.id)
+              return (
+                <button key={m.id} className={on ? '' : 'ghost'} aria-pressed={on}
+                  onClick={() => { const s = new Set(splitWith); if (on) s.delete(m.id); else s.add(m.id); setSplitWith(s) }}>
+                  <Avatar member={m} size={24} /> {m.id === me?.id ? 'ฉัน' : name(m.id)}
+                </button>
+              )
+            })}
+          </div>
+          <button disabled={!splitWith.size} onClick={splitAll}>หารเท่ากัน {splitWith.size} คน ทุกรายการ</button>
+        </div>
+      )}
       <div className="chips" role="group" aria-label="ติ๊กให้ใคร">
         <span className="muted">ติ๊กให้:</span>
         {active(members).map((m) => (
@@ -203,7 +227,6 @@ export default function BillPage({ session }: { session: Session }) {
         )
       })}
       <div className="row">
-        <button className="ghost" onClick={splitAll}>หารเท่ากันทุกคน</button>
         <button className="ghost" onClick={() => share(bill.title, location.href)}>แชร์ให้เพื่อนมาติ๊ก</button>
       </div>
       </>}

@@ -131,6 +131,9 @@ input.narrow { width: 88px; flex: none; text-align: right; }
 .form-header h1 { font-size: var(--fs-l); }
 .save-btn { color: var(--accent); }
 .save-btn:disabled { color: var(--muted); }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
 
 /* ---------- layout ---------- */
 .row { display: flex; gap: var(--s2); align-items: center; justify-content: space-between; }

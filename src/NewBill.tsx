@@ -2,10 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Camera as CameraIcon, Images, ScanText, TriangleAlert, X } from 'lucide-react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
-import { active, BILL_COLS, CURRENCIES, defaultCurrency, type Member, MEMBER_COLS, memberName, must, sb, stitch } from './supabase'
+import { active, BILL_COLS, CURRENCIES, defaultCurrency, type Member, MEMBER_COLS, memberName, must, sb, stitch, uploaded } from './supabase'
 import { CropView, cleanBox, type Box } from './Crop'
 import { Camera, canUseCamera } from './Camera'
-import { FormHeader } from './FormHeader'
+import { FormHeader, useOnce } from './FormHeader'
 import { checkPayers, mainPayer, PayerPicker, payerLabel, savePayers, type Payers } from './Payers'
 import { toast } from './Toast'
 import { applyRates, checkReceipt, fmt, shortName, toMinor, type Bill } from './money'
@@ -42,6 +42,8 @@ export default function NewBill({ session }: { session: Session }) {
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   const [saving, setSaving] = useState('') // shown on the save button
+  const [newId] = useState(() => crypto.randomUUID()) // same id on every retry → a second save can't make a second bill
+  const once = useOnce()
   const [saveErr, setSaveErr] = useState('')
   const [payers, setPayers] = useState<Payers>({})
   const [showPayers, setShowPayers] = useState(q.has('payers'))
@@ -131,18 +133,21 @@ export default function NewBill({ session }: { session: Session }) {
   const nameOf = (mb: Member) => (mb.id === me?.id ? 'คุณ' : shortName(memberName(mb)))
   const payerErr = checkPayers(payers, grandTotal, cur).error
 
-  const save = async (e: FormEvent) => {
+  const save = (e: FormEvent) => {
     e.preventDefault()
     if (payerErr) return setShowPayers(true)
+    return once(saveBill)
+  }
+  const saveBill = async () => {
     setBusy(true); setSaveErr('')
     setSaving(blob && !imagePath ? 'กำลังอัปโหลดรูปใบเสร็จ…' : 'กำลังบันทึก…')
-    const billId = editing ?? crypto.randomUUID()
+    const billId = editing ?? newId
     const row = { ...f, spent_time: f.spent_time || null, paid_by: mainPayer(payers, f.paid_by), currency: cur, grand_total: grandTotal, group_id: groupId, image_path: imagePath }
     const itemRows = items.map((i, position) => ({ ...i, bill_id: billId, position }))
     try {
       if (blob && !imagePath) {
         row.image_path = `${groupId}/${billId}.jpg`
-        must(await sb.storage.from('receipts').upload(row.image_path, blob, { contentType: 'image/jpeg' }))
+        uploaded(await sb.storage.from('receipts').upload(row.image_path, blob, { contentType: 'image/jpeg' }))
         setSaving('กำลังบันทึก…')
       }
       if (editing) {
@@ -150,8 +155,8 @@ export default function NewBill({ session }: { session: Session }) {
         must(await sb.from('bill_items').upsert(itemRows))
         must(await sb.from('bill_items').delete().eq('bill_id', billId).not('id', 'in', `(${items.map((i) => i.id).join(',')})`))
       } else {
-        must(await sb.from('bills').insert({ ...row, id: billId }))
-        const r = await sb.from('bill_items').insert(itemRows)
+        must(await sb.from('bills').upsert({ ...row, id: billId }))
+        const r = await sb.from('bill_items').upsert(itemRows)
         if (r.error) await sb.from('bills').delete().eq('id', billId) // no half-saved bills
         must(r)
       }
@@ -168,7 +173,7 @@ export default function NewBill({ session }: { session: Session }) {
   return (
     <main>
       <FormHeader title={editing ? 'แก้บิล' : 'บิลใหม่'} back={editing ? `/b/${editing}` : `/g/${groupId}`}
-        formId="bill-form" dirty={dirty || !!preview} disabled={busy || !items.length || !groupId} />
+        formId="bill-form" busy={!!saving} dirty={dirty || !!preview} disabled={busy || !items.length || !groupId} />
 
       {!editing && !q.get('manual') && (
         // `capture` opens the camera straight away; without it the phone shows its gallery/file picker

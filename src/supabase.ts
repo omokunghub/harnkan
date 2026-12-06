@@ -61,6 +61,10 @@ export async function stitch(files: File[]): Promise<Blob> {
 }
 
 // Throw on Supabase errors so callers can't silently ignore them.
+// Storage upload that a retry may repeat: the same file already being there (same id, same path) is fine.
+export function uploaded(r: { error: { message: string } | null }) {
+  if (r.error && !/exists|duplicate/i.test(r.error.message)) throw new Error(r.error.message)
+}
 export function must<T>(r: { data: T; error: { message: string } | null }) {
   if (r.error) throw new Error(r.error.message)
   return r.data as NonNullable<T>
