@@ -347,6 +347,19 @@ test('a bill keeps the time printed on its receipt, and edits to it are logged',
   expect(Object.keys(detail.changes)).toEqual(expect.arrayContaining(['spent_on', 'spent_time']))
 })
 
+test('saving the same new bill twice (double tap / retry) keeps one bill and one log line', async () => {
+  const { q, as } = await setup()
+  const [{ id: g }] = await as(A, `select create_group('trip') as id`)
+  const [{ id: mA }] = await q(`select id from members where user_id = $1`, [A])
+  const id = '00000000-0000-0000-0000-0000000000b1'
+  const save = `insert into bills (id, group_id, paid_by, title, grand_total) values ($1, $2, $3, 'Ramen', 2700)
+    on conflict (id) do update set group_id = excluded.group_id, paid_by = excluded.paid_by, title = excluded.title, grand_total = excluded.grand_total`
+  await as(A, save, [id, g, mA])
+  await as(A, save, [id, g, mA])
+  expect(await q(`select id from bills`)).toHaveLength(1)
+  expect(await q(`select action from activity where bill_id = $1`, [id])).toEqual([{ action: 'bill_create' }])
+})
+
 test('admin monitor sees every user and trip, read-only; nobody else sees anything', async () => {
   const { q, as } = await setup()
   await q(`insert into app_admins (user_id) values ($1)`, [A])
