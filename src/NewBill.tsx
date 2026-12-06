@@ -6,6 +6,7 @@ import { active, BILL_COLS, CURRENCIES, defaultCurrency, type Member, MEMBER_COL
 import { CropView, cleanBox, type Box } from './Crop'
 import { Camera, canUseCamera } from './Camera'
 import { FormHeader, useOnce } from './FormHeader'
+import { Avatar } from './Avatar'
 import { checkPayers, mainPayer, PayerPicker, payerLabel, savePayers, type Payers } from './Payers'
 import { toast } from './Toast'
 import { applyRates, checkReceipt, fmt, shortName, toMinor, type Bill } from './money'
@@ -47,6 +48,7 @@ export default function NewBill({ session }: { session: Session }) {
   const [saveErr, setSaveErr] = useState('')
   const [payers, setPayers] = useState<Payers>({})
   const [showPayers, setShowPayers] = useState(q.has('payers'))
+  const [splitWith, setSplitWith] = useState<Set<string>>() // set = split every item equally between these people on save
   const [dirty, setDirty] = useState(false)
   const [camera, setCamera] = useState(false)
   const [camError, setCamError] = useState('') // in-page camera failed → fall back to the phone's camera app
@@ -136,6 +138,7 @@ export default function NewBill({ session }: { session: Session }) {
   const save = (e: FormEvent) => {
     e.preventDefault()
     if (payerErr) return setShowPayers(true)
+    if (splitWith && !splitWith.size) return
     return once(saveBill)
   }
   const saveBill = async () => {
@@ -161,6 +164,11 @@ export default function NewBill({ session }: { session: Session }) {
         must(r)
       }
       await savePayers(billId, payers)
+      if (splitWith?.size) {
+        const ids = items.map((i) => i.id), who = [...splitWith]
+        must(await sb.from('item_shares').upsert(ids.flatMap((item_id) => who.map((member_id) => ({ item_id, member_id, weight: 1 })))))
+        must(await sb.from('item_shares').delete().in('item_id', ids).not('member_id', 'in', `(${who.join(',')})`))
+      }
       toast('บันทึกบิลแล้ว')
       nav(`/b/${billId}`, { replace: true })
     } catch (err) {
@@ -239,6 +247,29 @@ export default function NewBill({ session }: { session: Session }) {
               payers={payers} onPayers={setPayers} total={grandTotal} cur={cur} onDone={() => setShowPayers(false)} />
           )}
           {payerErr && !showPayers && <p className="bad"><TriangleAlert size={16} aria-hidden /> {payerErr} (แก้ที่ "ใครจ่าย")</p>}
+
+          <h2>หารยังไง</h2>
+          <div className="row" role="tablist">
+            <button type="button" role="tab" aria-selected={!splitWith} className={splitWith ? 'ghost' : ''} onClick={() => setSplitWith(undefined)}>
+              {editing ? 'ไม่เปลี่ยน' : 'แต่ละคนติ๊กเอง'}
+            </button>
+            <button type="button" role="tab" aria-selected={!!splitWith} className={splitWith ? '' : 'ghost'}
+              onClick={() => setSplitWith(splitWith ?? new Set(members.map((m) => m.id)))}>เท่ากันทั้งใบ</button>
+          </div>
+          {splitWith && (
+            <div className="chips" role="group" aria-label="หารกับใคร">
+              {members.map((m) => {
+                const on = splitWith.has(m.id)
+                return (
+                  <button type="button" key={m.id} className={on ? '' : 'ghost'} aria-pressed={on}
+                    onClick={() => { const s = new Set(splitWith); if (on) s.delete(m.id); else s.add(m.id); setSplitWith(s) }}>
+                    <Avatar member={m} size={24} /> {nameOf(m)}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          {splitWith && <p className="muted">{splitWith.size ? `ทุกรายการจะหารเท่ากัน ${splitWith.size} คน${editing ? ' (แทนที่ที่ติ๊กไว้)' : ''} แก้ทีละรายการทีหลังได้` : 'เลือกอย่างน้อย 1 คน'}</p>}
 
           <h2>รายการ</h2>
           {items.map((i) => (
