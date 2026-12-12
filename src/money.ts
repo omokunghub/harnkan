@@ -41,6 +41,12 @@ export function splitExact(total: number, weights: Map<string, number>) {
   return out
 }
 
+// One line of `qty` identical dishes → `qty` lines of one dish each, amounts in major units summing exactly to the line.
+export function splitLine(lineTotal: number, qty: number, cur: string) {
+  const parts = splitExact(toMinor(lineTotal, cur), new Map(Array.from({ length: qty }, (_, i) => [String(i), 1])))
+  return [...parts.values()].map((m) => toMajor(m, cur))
+}
+
 // Tight spots: "Teerawat Thamrongdullapark" → "Teerawat T.". Names up to 14 visible characters stay whole
 // (≈ 120px at 16px, a third of a 375px phone); Thai vowel/tone marks take no width so they don't count.
 export function shortName(full: string, max = 14): string {
