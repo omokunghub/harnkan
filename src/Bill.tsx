@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ArrowLeft, Minus, Pencil, Plus, Scissors, Square, SquareCheck, TriangleAlert, Users } from 'lucide-react'
+import { ArrowLeft, Minus, Pencil, Plus, Scissors, Split, Square, SquareCheck, TriangleAlert, Users } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
 import { active, BILL_COLS, MEMBER_COLS, memberName, must, sb, share, useSignedUrl, type Member } from './supabase'
-import { allocate, checkReceipt, fmt, paidBy, shortName, toMinor, UNCLAIMED, type Bill, type Item } from './money'
+import { allocate, checkReceipt, fmt, splitLine, paidBy, shortName, toMinor, UNCLAIMED, type Bill, type Item } from './money'
 import { Avatar } from './Avatar'
 import { ACTIVITY_COLS, ActivityLog, type Entry } from './Activity'
 import { toast } from './Toast'
@@ -97,6 +97,17 @@ export default function BillPage({ session }: { session: Session }) {
     must(await sb.from('bill_items').update({ name: draft.name.trim(), details: draft.details.trim() || null, qty: Math.max(1, Math.round(Number(draft.qty)) || 1), line_total: Number(draft.line_total) }).eq('id', draft.id))
     setDraft(undefined); load(); toast('บันทึกรายการแล้ว')
   }
+  // "2× Pad Thai" → two "Pad Thai" lines, so each plate can be split between different people.
+  const splitDishes = async (i: ItemRow) => {
+    if (!confirm(`แยก ${i.qty}× ${i.name} เป็น ${i.qty} รายการ รายการละ 1 ที่? คนที่ติ๊กไว้จะอยู่ที่รายการแรก`)) return
+    const parts = splitLine(i.line_total, i.qty, cur)
+    const strip = ({ item_shares: _, ...r }: ItemRow) => r // eslint-disable-line @typescript-eslint/no-unused-vars
+    const rows = bill.bill_items.flatMap((x) => x.id !== i.id ? [strip(x)] : parts.map((line_total, k) =>
+      ({ ...strip(x), id: k ? crypto.randomUUID() : x.id, qty: 1, line_total })))
+    must(await sb.from('bill_items').upsert(rows.map((r, position) => ({ ...r, position }))))
+    if (i.item_shares.some((s) => s.weight > 1)) must(await sb.from('item_shares').upsert(i.item_shares.map((s) => ({ ...s, weight: 1 }))))
+    setDraft(undefined); load(); toast(`แยกเป็น ${i.qty} รายการแล้ว`)
+  }
   const saveCrop = async (crop: Box | null, crop_angle: number) => {
     must(await sb.from('bill_items').update({ crop, crop_angle }).eq('id', cropFor!.id))
     setCropFor(undefined); load(); toast('บันทึกรูปรายการแล้ว')
@@ -157,7 +168,7 @@ export default function BillPage({ session }: { session: Session }) {
           </button>
         ))}
       </div>
-      <p className="muted">เลือกคนด้านบน แล้วแตะรายการที่เป็นของคนนั้น · <Users size={14} aria-label="ปุ่มคน" /> หารหลายคน · <Pencil size={14} aria-label="ปุ่มดินสอ" /> แก้รายการ{img && <> · <Scissors size={14} aria-label="ปุ่มกรรไกร" /> ตัดภาพบรรทัด</>}</p>
+      <p className="muted">เลือกคนด้านบน แล้วแตะรายการที่เป็นของคนนั้น · <Users size={14} aria-label="ปุ่มคน" /> หารหลายคน · <Pencil size={14} aria-label="ปุ่มดินสอ" /> แก้รายการ · <Split size={14} aria-label="ปุ่มแยก" /> แยกจาน (สั่งหลายที่ แต่หารคนละแบบ){img && <> · <Scissors size={14} aria-label="ปุ่มกรรไกร" /> ตัดภาพบรรทัด</>}</p>
       {warnings.map((w) => <p key={w} className="bad"><TriangleAlert size={16} aria-hidden /> {w}</p>)}
 
       {bill.bill_items.map((i) => {
@@ -177,6 +188,7 @@ export default function BillPage({ session }: { session: Session }) {
               <span className="item-tools">
                 <button className="icon-btn" aria-label={`แก้รายการ ${i.name}`}
                   onClick={() => setDraft(draft?.id === i.id ? undefined : { id: i.id, name: i.name, details: i.details ?? '', qty: String(i.qty ?? 1), line_total: String(i.line_total) })}><Pencil size={18} /></button>
+                {i.qty > 1 && <button className="icon-btn" aria-label={`แยก ${i.name} เป็น ${i.qty} รายการ`} onClick={() => splitDishes(i)}><Split size={18} /></button>}
                 {img && <button className="icon-btn" aria-label={`ตัดภาพบรรทัด ${i.name}`} onClick={() => setCropFor(i)}><Scissors size={18} /></button>}
               </span>
             </div>

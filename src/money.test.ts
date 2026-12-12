@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { allocate, applyRates, balances, checkReceipt, convertNet, detectSplit, inOne, memberNet, shortName, owedBetween, simplify, splitExact, splitWeights, UNCLAIMED, type Bill } from './money'
+import { allocate, applyRates, balances, splitLine, checkReceipt, convertNet, detectSplit, inOne, memberNet, shortName, owedBetween, simplify, splitExact, splitWeights, UNCLAIMED, type Bill } from './money'
 
 const sh = (...ms: string[]) => ms.map((member_id) => ({ member_id, weight: 1 }))
 const bill = (p: Partial<Bill>): Bill => ({
@@ -179,4 +179,11 @@ test('owedBetween: who owes whom, per bill', () => {
     { other: 'a', i: 0, kind: 'bill', cur: 'THB', amount: -20000 },
     { other: 'c', i: 0, kind: 'bill', cur: 'THB', amount: -10000 },
   ])
+})
+
+test('split one line of identical dishes into one line per dish, summing exactly', () => {
+  expect(splitLine(1000, 2, 'JPY')).toEqual([500, 500])
+  expect(splitLine(1001, 3, 'JPY')).toEqual([334, 334, 333])
+  expect(splitLine(100, 3, 'THB')).toEqual([33.34, 33.33, 33.33])
+  expect(splitLine(100, 3, 'THB').reduce((a, b) => a + b, 0)).toBeCloseTo(100)
 })
