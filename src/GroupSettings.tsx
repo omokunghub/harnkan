@@ -1,13 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowLeft, Check, Heart, House, Link2, List, Pencil, Plane, RefreshCw, UserMinus, UserPlus, X, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Check, Heart, House, Link2, List, Lock, LockOpen, Pencil, Plane, RefreshCw, UserMinus, UserPlus, X, type LucideIcon } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
 import { active, BILL_COLS, CURRENCIES, MEMBER_COLS, memberName, must, sb, share, shrink, useAdminMode, useRates, type Member } from './supabase'
-import { balances, convertNet, fmt } from './money'
+import { balances, convertNet, fmt, lockNet, type Lock as RateLock } from './money'
 import { toast } from './Toast'
 import { Avatar } from './Avatar'
 
-export type Group = { id: string; name: string; invite_code: string; type: string; start_on: string | null; end_on: string | null; cover_url: string | null; currency: string }
+export type Group = { id: string; name: string; invite_code: string; type: string; start_on: string | null; end_on: string | null; cover_url: string | null; currency: string } & RateLock
 export const GROUP_TYPES: Record<string, [LucideIcon, string]> = { trip: [Plane, 'ทริป'], home: [House, 'บ้าน'], couple: [Heart, 'คู่รัก'], other: [List, 'อื่น ๆ'] }
 export function TypeIcon({ type, size = 24 }: { type: string; size?: number }) {
   const Icon = (GROUP_TYPES[type] ?? GROUP_TYPES.other)[0]
@@ -88,6 +88,7 @@ export function GroupSettings({ session }: { session: Session }) {
     load(); toast('เปลี่ยนลิงก์แล้ว กด "ชวนเพื่อนด้วยลิงก์" เพื่อส่งลิงก์ใหม่')
   }
   if (!group) return null
+  const locked = lockNet(net, group)
   const typeName = (GROUP_TYPES[group.type] ?? GROUP_TYPES.other)[1]
 
   return (
@@ -136,8 +137,9 @@ export function GroupSettings({ session }: { session: Session }) {
       )}
 
       {active(members).map((m) => {
-        const mine = [...net].map(([cur, n]) => [cur, n.get(m.id) ?? 0] as const).filter(([, v]) => v)
-        const est = mine.length > 1 && fx ? convertNet(net, group.currency, fx.rates).get(m.id) ?? 0 : null
+        const mine = locked ? [[group.settle_currency!, locked.get(m.id) ?? 0] as const].filter(([, v]) => v)
+          : [...net].map(([cur, n]) => [cur, n.get(m.id) ?? 0] as const).filter(([, v]) => v)
+        const est = !locked && mine.length > 1 && fx ? convertNet(net, group.currency, fx.rates).get(m.id) ?? 0 : null
         return (
           <div key={m.id}>
           <div className="line">
@@ -181,7 +183,74 @@ export function GroupSettings({ session }: { session: Session }) {
           </div>
         )
       })}
+
+      <h2>ปิดยอดทริป</h2>
+      <LockRates group={group} used={[...net.keys()]} onSaved={load} />
     </main>
+  )
+}
+
+// Close the trip in one currency at rates typed by hand, so "paid in full?" has one exact answer.
+function LockRates({ group, used, onSaved }: { group: Group; used: string[]; onSaved: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [to, setTo] = useState(group.settle_currency ?? 'THB')
+  const [typed, setTyped] = useState<Record<string, string>>({})
+  const [err, setErr] = useState('')
+  const live = useRates(to)
+  const others = [...new Set([...used, group.currency])].filter((c) => c !== to)
+  const value = (c: string) => typed[c] ?? (group.settle_currency === to && group.settle_rates?.[c] ? String(group.settle_rates[c]) : '')
+  const lockedRates = group.settle_currency ? Object.entries(group.settle_rates ?? {}) : []
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    const rates = Object.fromEntries(others.map((c) => [c, Number(value(c))]))
+    if (Object.values(rates).some((r) => !(r > 0))) return setErr('ใส่เรทให้ครบทุกสกุล (ตัวเลขมากกว่า 0)')
+    const r = await sb.from('groups').update({ settle_currency: to, settle_rates: rates }).eq('id', group.id)
+    if (r.error) return setErr(`บันทึกไม่สำเร็จ: ${r.error.message}`)
+    setOpen(false); setTyped({}); setErr(''); toast(`ล็อกเรทแล้ว ทุกยอดคิดเป็น ${to}`); onSaved()
+  }
+  const unlock = async () => {
+    if (!confirm('ยกเลิกล็อกเรท? ยอดจะกลับไปแยกตามสกุลเงิน และใช้เรทวันนี้แบบประมาณการ')) return
+    must(await sb.from('groups').update({ settle_currency: null, settle_rates: null }).eq('id', group.id))
+    toast('ยกเลิกล็อกเรทแล้ว'); onSaved()
+  }
+
+  if (!open) return group.settle_currency ? (
+    <div className="card stack">
+      <span><Lock size={18} aria-hidden /> <b>ล็อกเรทแล้ว — ทุกยอดคิดเป็น {group.settle_currency}</b></span>
+      {lockedRates.map(([c, r]) => <span key={c}>1 {c} = {r} {group.settle_currency}</span>)}
+      <small className="muted">ทุกคนเห็นยอดเดียวกันเป็น {group.settle_currency} และโอนตามนั้นได้เลย บิลแต่ละใบยังเก็บสกุลเดิม</small>
+      <div className="row">
+        <button type="button" className="ghost" onClick={unlock}><LockOpen size={18} aria-hidden /> ยกเลิกล็อก</button>
+        <button type="button" onClick={() => setOpen(true)}><Pencil size={18} aria-hidden /> แก้เรท</button>
+      </div>
+    </div>
+  ) : (
+    <button className="list-row" onClick={() => setOpen(true)}>
+      <span className="row-icon" aria-hidden><Lock size={24} /></span>ล็อกเรทปิดยอด (ใส่เรทเอง)
+    </button>
+  )
+
+  return (
+    <form className="card stack" onSubmit={save}>
+      <label>ปิดยอดเป็นสกุล
+        <select value={to} onChange={(e) => { setTo(e.target.value); setTyped({}) }}>
+          {[...new Set([to, ...CURRENCIES])].map((c) => <option key={c}>{c}</option>)}
+        </select>
+      </label>
+      {others.map((c) => (
+        <label key={c}>1 {c} = ? {to}
+          <input inputMode="decimal" required value={value(c)} placeholder={live?.rates[c] ? `เรทวันนี้ ≈ ${live.rates[c].toFixed(4)}` : 'เช่น 0.2117'}
+            onChange={(e) => setTyped({ ...typed, [c]: e.target.value.replace(/[^0-9.]/g, '') })} />
+        </label>
+      ))}
+      <small className="muted">ทุกคนจะเห็นยอดเป็น {to} ยอดเดียว คิดจากเรทนี้ (ไม่ขยับตามตลาด) แก้หรือยกเลิกได้ภายหลัง และมีบันทึกในประวัติกลุ่ม</small>
+      {err && <p className="owe">{err}</p>}
+      <div className="row">
+        <button type="button" className="ghost" onClick={() => { setOpen(false); setTyped({}); setErr('') }}>ยกเลิก</button>
+        <button><Check size={18} aria-hidden /> ล็อกเรท</button>
+      </div>
+    </form>
   )
 }
 

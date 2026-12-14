@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Banknote, Info, CalendarDays, ChevronRight, CircleCheck, NotebookPen, Plus, ReceiptText, Settings, Trash2, Users } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Banknote, Info, CalendarDays, Lock, ChevronRight, CircleCheck, NotebookPen, Plus, ReceiptText, Settings, Trash2, Users } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
 import { active, BILL_COLS, MEMBER_COLS, memberName, must, sb, useRates, useSignedUrl, type Member } from './supabase'
@@ -7,7 +7,7 @@ import { Avatar } from './Avatar'
 import { TypeIcon, tripDates, type Group } from './GroupSettings'
 import { ACTIVITY_COLS, ActivityLog, type Entry } from './Activity'
 import { toast } from './Toast'
-import { allocate, balances, fmt, inOne, memberNet, paidBy, shortName, owedBetween, simplify, toMajor, toMinor, UNCLAIMED, type Bill, type Settlement } from './money'
+import { allocate, balances, fmt, inOne, lockNet, memberNet, paidBy, shortName, owedBetween, simplify, toMajor, toMinor, UNCLAIMED, type Bill, type Settlement } from './money'
 
 type BillRow = Bill & { id: string; title: string; spent_on: string; created_at: string; image_path: string | null }
 type SettlementRow = Settlement & { id: string; slip_path: string | null; created_at: string }
@@ -38,7 +38,8 @@ export default function GroupPage({ session }: { session: Session }) {
   }, [id])
   useEffect(() => { load() }, [load])
 
-  const view = viewCur ?? group?.currency ?? 'THB'
+  // A locked trip is shown only in its settle currency, at the hand-entered rates.
+  const view = group?.settle_currency ?? viewCur ?? group?.currency ?? 'THB'
   const fx = useRates(view)
   if (!group) return null
   const mem = (mid: string) => members.find((m) => m.id === mid)
@@ -50,14 +51,17 @@ export default function GroupPage({ session }: { session: Session }) {
   const curOptions = [...new Set([group.currency, ...used])]
   // Everything in one currency when possible: exact if nothing needs converting, else an estimate from today's rate.
   const exact = used.every((c) => c === view)
-  const one = inOne(bal, view, fx?.rates)
-  const estimate = !exact && !!one
+  const locked = lockNet(bal, group)
+  const missingRate = !!group.settle_currency && !locked // a currency was used after locking and has no rate yet
+  const one = locked ?? inOne(bal, view, fx?.rates)
+  const estimate = !exact && !locked && !!one
   const moves = one
     ? simplify(one).map((mv) => ({ cur: view, ...mv }))
     : [...bal].flatMap(([cur, net]) => simplify(net).map((mv) => ({ cur, ...mv }))) // rates unavailable: per currency
   const myNet = memberNet(bal, one, view, me?.id ?? '')
   const approx = estimate ? '≈ ' : ''
-  const toView = (minor: number, cur: string) => (cur === view || !fx?.rates[cur] ? null : toMinor(toMajor(minor, cur) * fx.rates[cur], view))
+  const rateOf = (cur: string) => (locked ? group.settle_rates?.[cur] : fx?.rates[cur])
+  const toView = (minor: number, cur: string) => (cur === view || !rateOf(cur) ? null : toMinor(toMajor(minor, cur) * rateOf(cur)!, view))
 
   const rows: Row[] = [
     ...bills.map((bill) => ({ date: bill.spent_on, at: bill.created_at, bill })),
@@ -99,7 +103,7 @@ export default function GroupPage({ session }: { session: Session }) {
           ))}
         </ul>
       )}
-      {curOptions.length > 1 && (
+      {curOptions.length > 1 && !group.settle_currency && (
         <div className="tabs" role="group" aria-label="แสดงยอดเป็น">
           <small className="muted">แสดงเป็น</small>
           {curOptions.map((c) => (
@@ -107,6 +111,11 @@ export default function GroupPage({ session }: { session: Session }) {
           ))}
         </div>
       )}
+      {locked && used.some((c) => c !== view) && (
+        <p className="muted fx-note"><Lock size={16} aria-hidden /> ปิดยอดเป็น {view} ด้วยเรทที่ล็อกไว้:{' '}
+          {used.filter((c) => c !== view).map((c) => `1 ${c} = ${group.settle_rates![c]} ${view}`).join(', ')} · <Link to={`/g/${id}/settings`}>แก้เรท</Link></p>
+      )}
+      {missingRate && <p className="owe fx-note">มีบิลสกุลเงินที่ยังไม่ได้ใส่เรท ยอดด้านบนจึงเป็นแค่ประมาณการ — <Link to={`/g/${id}/settings`}>ใส่เรทเพิ่ม</Link></p>}
       {estimate && <p className="muted fx-note">≈ ประมาณการจากเรทวันที่ {fx!.date} (ธนาคารกลางยุโรป) ยอดจริงในแต่ละบิลยังเป็นสกุลเดิม</p>}
 
       <div className="tabs">
@@ -149,7 +158,7 @@ export default function GroupPage({ session }: { session: Session }) {
       {rows.map((r, i) => (
         <div key={r.bill?.id ?? r.settle!.id}>
           {(i === 0 || month(rows[i - 1].date) !== month(r.date)) && <h2>{month(r.date)}</h2>}
-          {r.bill ? <BillLine bill={r.bill} me={me?.id} name={you} toView={toView} view={view} /> : <SettleLine s={r.settle!} name={you} onDeleted={load} />}
+          {r.bill ? <BillLine bill={r.bill} me={me?.id} name={you} toView={toView} view={view} approx={!locked} /> : <SettleLine s={r.settle!} name={you} onDeleted={load} />}
         </div>
       ))}
       {!rows.length && <p className="muted center-text">ยังไม่มีค่าใช้จ่าย กด "เพิ่มค่าใช้จ่าย" ด้านล่างได้เลย</p>}
@@ -171,8 +180,8 @@ function DateBox({ date }: { date: string }) {
   )
 }
 
-function BillLine({ bill, me, name, toView, view }: {
-  bill: BillRow; me?: string; name: (id: string) => string; toView: (minor: number, cur: string) => number | null; view: string
+function BillLine({ bill, me, name, toView, view, approx }: {
+  bill: BillRow; me?: string; name: (id: string) => string; toView: (minor: number, cur: string) => number | null; view: string; approx: boolean
 }) {
   const cur = bill.currency
   const total = toMinor(bill.grand_total, cur)
@@ -187,7 +196,7 @@ function BillLine({ bill, me, name, toView, view }: {
       <span className="icon bill" aria-hidden>{bill.image_path ? <ReceiptText size={22} /> : <NotebookPen size={22} />}</span>
       <span className="grow">
         <b>{bill.title}</b>
-        <small className="muted">{payers.length > 1 ? `${payers.length} คนจ่าย` : `${name(bill.paid_by)} จ่าย`} {fmt(total, cur)}{est != null && ` (≈ ${fmt(est, view)})`}</small>
+        <small className="muted">{payers.length > 1 ? `${payers.length} คนจ่าย` : `${name(bill.paid_by)} จ่าย`} {fmt(total, cur)}{est != null && ` (${approx ? '≈ ' : '= '}${fmt(est, view)})`}</small>
       </span>
       <span className="right">
         {lent > 0 ? <><small className="good">คุณให้ยืม</small><b className="good">{fmt(lent, cur)}</b></>
