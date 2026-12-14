@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Banknote, Info, CalendarDays, Lock, ChevronRight, CircleCheck, NotebookPen, Plus, ReceiptText, Settings, Trash2, Users } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Banknote, Eye, Info, CalendarDays, Lock, ChevronRight, CircleCheck, NotebookPen, Plus, ReceiptText, Settings, Trash2, Users } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 import type { Session } from '@supabase/supabase-js'
-import { active, BILL_COLS, MEMBER_COLS, memberName, must, sb, useRates, useSignedUrl, type Member } from './supabase'
+import { active, BILL_COLS, MEMBER_COLS, memberName, must, sb, useAdminMode, useRates, useSignedUrl, type Member } from './supabase'
 import { Avatar } from './Avatar'
 import { TypeIcon, tripDates, type Group } from './GroupSettings'
 import { ACTIVITY_COLS, ActivityLog, type Entry } from './Activity'
@@ -22,6 +22,8 @@ export default function GroupPage({ session }: { session: Session }) {
   const [log, setLog] = useState<Entry[]>([])
   const [panel, setPanel] = useState<'' | 'balances' | 'pay' | 'sources'>('')
   const [viewCur, setViewCur] = useState<string>()
+  const admin = useAdminMode()
+  const [peekId, setPeekId] = useState('') // admin mode: see the page as this member sees it
 
   // ponytail: loads every bill of the group to compute balances; paginate if a group reaches thousands of bills
   const load = useCallback(async () => {
@@ -44,7 +46,9 @@ export default function GroupPage({ session }: { session: Session }) {
   if (!group) return null
   const mem = (mid: string) => members.find((m) => m.id === mid)
   const name = (mid: string) => shortName(memberName(mem(mid)))
-  const me = members.find((m) => m.user_id === session.user.id)
+  const self = members.find((m) => m.user_id === session.user.id)
+  const me = (admin && members.find((m) => m.id === peekId)) || self
+  const peek = me !== self // read-only: transfer buttons are off so nothing is recorded in their name
   const you = (mid: string) => (mid === me?.id ? 'คุณ' : name(mid))
   const bal = balances(bills, settles)
   const used = [...bal.keys()]
@@ -84,6 +88,16 @@ export default function GroupPage({ session }: { session: Session }) {
         </div>
       </section>
 
+      {admin && (
+        <label className="peek">
+          <span><Eye size={18} aria-hidden /> ดูในมุมของ (โหมดผู้ดูแล)</span>
+          <select value={peekId} onChange={(e) => setPeekId(e.target.value)}>
+            <option value="">ตัวเอง</option>
+            {active(members).filter((m) => m.id !== self?.id).map((m) => <option key={m.id} value={m.id}>{memberName(m)}</option>)}
+          </select>
+          {peek && <small className="muted">กำลังดูแบบที่ {memberName(me)} เห็น (ดูอย่างเดียว ปุ่มโอนถูกปิด)</small>}
+        </label>
+      )}
       <p className="status">
         {myNet.length === 0 ? <span className="good"><CircleCheck size={20} aria-hidden /> เคลียร์หมดแล้วในกลุ่มนี้</span> : myNet.map(([cur, v]) => (
           <span key={cur} className={v > 0 ? 'good' : 'owe'}>
@@ -96,9 +110,11 @@ export default function GroupPage({ session }: { session: Session }) {
         <ul className="my-moves">
           {moves.filter((mv) => mv.from === me?.id || mv.to === me?.id).map((mv) => (
             <li key={mv.from + mv.to + mv.cur}>
-              {mv.from === me?.id ? <Link to={`/g/${id}/settle?from=${mv.from}&to=${mv.to}&amount=${toMajor(mv.amount, mv.cur)}&cur=${mv.cur}`}>
+              {mv.from === me?.id ? (peek
+                ? <>ติด <span className="who"><Avatar member={mem(mv.to)} size={24} /><b>{name(mv.to)}</b></span> <span className="owe">{approx}{fmt(mv.amount, mv.cur)}</span></>
+                : <Link to={`/g/${id}/settle?from=${mv.from}&to=${mv.to}&amount=${toMajor(mv.amount, mv.cur)}&cur=${mv.cur}`}>
                 ติด <span className="who"><Avatar member={mem(mv.to)} size={24} /><b>{name(mv.to)}</b></span> <span className="owe">{approx}{fmt(mv.amount, mv.cur)}</span> — โอนเลย
-              </Link> : <><span className="who"><Avatar member={mem(mv.from)} size={24} /><b>{name(mv.from)}</b></span> ติดคุณ <span className="good">{approx}{fmt(mv.amount, mv.cur)}</span></>}
+              </Link>) : <><span className="who"><Avatar member={mem(mv.from)} size={24} /><b>{name(mv.from)}</b></span> ติดคุณ <span className="good">{approx}{fmt(mv.amount, mv.cur)}</span></>}
             </li>
           ))}
         </ul>
@@ -127,12 +143,13 @@ export default function GroupPage({ session }: { session: Session }) {
           onClick={() => setPanel(panel === 'sources' ? '' : 'sources')}>ยอดมาจากไหน</button>
       </div>
 
-      {panel === 'sources' && <Sources bills={bills} settles={settles} members={members} me={me?.id} name={you} bal={bal} />}
+      {panel === 'sources' && <Sources key={me?.id} bills={bills} settles={settles} members={members} me={me?.id} name={you} bal={bal} />}
 
       {panel === 'pay' && (
         <section className="card" aria-label="ต้องโอนให้ใคร">
           {moves.filter((mv) => mv.from === me?.id).map((mv) => (
-            <Link key={mv.cur + mv.to} className="line" to={`/g/${id}/settle?from=${mv.from}&to=${mv.to}&amount=${toMajor(mv.amount, mv.cur)}&cur=${mv.cur}`}>
+            <Link key={mv.cur + mv.to} className="line" aria-disabled={peek} onClick={(e) => peek && e.preventDefault()}
+              to={`/g/${id}/settle?from=${mv.from}&to=${mv.to}&amount=${toMajor(mv.amount, mv.cur)}&cur=${mv.cur}`}>
               <Avatar member={mem(mv.to)} size={40} />
               <b className="grow">{name(mv.to)}</b>
               <b className="owe">{approx}{fmt(mv.amount, mv.cur)}</b>
