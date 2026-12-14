@@ -31,6 +31,9 @@ function describe(e: Entry, name: (memberId: string) => string, actorMember?: Me
     case 'settle_remove': return `ลบการโอน ${name(d.from)} → ${name(d.to)} ${n(d.amount)} ${d.currency}`
     case 'member_add': return `เพิ่ม ${name(d.member)} เข้ากลุ่ม`
     case 'member_remove': return `เอา ${name(d.member)} ออกจากกลุ่ม`
+    case 'rate_lock': return d.currency
+      ? `ล็อกเรทปิดยอดเป็น ${d.currency}${Object.entries(d.rates ?? {}).map(([c, r]) => ` · 1 ${c} = ${r}`).join('')}`
+      : 'ยกเลิกล็อกเรท'
     case 'invite_reset': return 'เปลี่ยนลิงก์เชิญ'
     case 'guest_merge': return d.into ? `ย้ายยอดของ ${d.guest} (guest) ไปให้ ${name(d.into)} แล้วลบ ${d.guest}` : `ลบ guest ${d.guest}`
     default: return e.action

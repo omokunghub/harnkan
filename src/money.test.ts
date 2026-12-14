@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { allocate, applyRates, balances, splitLine, checkReceipt, convertNet, detectSplit, inOne, memberNet, shortName, owedBetween, simplify, splitExact, splitWeights, UNCLAIMED, type Bill } from './money'
+import { allocate, applyRates, balances, splitLine, checkReceipt, convertNet, detectSplit, inOne, lockNet, memberNet, shortName, owedBetween, simplify, splitExact, splitWeights, UNCLAIMED, type Bill } from './money'
 
 const sh = (...ms: string[]) => ms.map((member_id) => ({ member_id, weight: 1 }))
 const bill = (p: Partial<Bill>): Bill => ({
@@ -186,4 +186,24 @@ test('split one line of identical dishes into one line per dish, summing exactly
   expect(splitLine(1001, 3, 'JPY')).toEqual([334, 334, 333])
   expect(splitLine(100, 3, 'THB')).toEqual([33.34, 33.33, 33.33])
   expect(splitLine(100, 3, 'THB').reduce((a, b) => a + b, 0)).toBeCloseTo(100)
+})
+
+test('lockNet: one currency at hand-entered rates, sums to zero, settling in it clears exactly', () => {
+  const lock = { settle_currency: 'THB', settle_rates: { JPY: 0.2117 } }
+  // Teerawat-style: overpaid in baht to cover a yen debt
+  const bal = new Map([
+    ['THB', new Map([['t', 106535], ['k', -106535]])],
+    ['JPY', new Map([['t', -5057], ['a', 3000], ['k', 2057]])],
+  ])
+  const one = lockNet(bal, lock)!
+  expect(one.get('t')).toBe(-522) // ฿1,065.35 − ¥5,057 × 0.2117 (= ฿1,070.5669) = −฿5.2169
+  expect([...one.values()].reduce((a, b) => a + b, 0)).toBe(0)
+  expect(one.get('a')).toBe(63510)
+  expect(one.get('k')).toBe(-62988) // −62988.31 got the leftover satang (biggest fraction)
+  // after paying exactly what the locked view says, that member is at zero
+  bal.get('THB')!.set('t', 106535 - one.get('t')!)
+  bal.get('THB')!.set('k', -106535 + one.get('t')!)
+  expect(lockNet(bal, lock)!.get('t')).toBe(0)
+  expect(lockNet(new Map([['USD', new Map([['t', 1]])]]), lock)).toBeNull() // no rate for a currency in use
+  expect(lockNet(bal, { settle_currency: null, settle_rates: null })).toBeNull()
 })

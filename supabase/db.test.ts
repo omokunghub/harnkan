@@ -419,3 +419,20 @@ test('member emails are for the admin only', async () => {
   expect(await as(A, `select email from admin_member_emails($1)`, [g])).toEqual([{ email: 'b@x.test' }])
   expect(await as(B, `select * from admin_member_emails($1)`, [g])).toHaveLength(0)
 })
+
+test('locked settle rates: members set them (logged), outsiders cannot, half a lock is refused', async () => {
+  const { q, as } = await setup()
+  const [{ id: g }] = await as(A, `select create_group('trip') as id`)
+  await as(A, `update groups set settle_currency = 'THB', settle_rates = '{"JPY":0.2117}' where id = $1`, [g])
+  expect(await q(`select settle_currency, settle_rates from groups where id = $1`, [g])).toEqual([{ settle_currency: 'THB', settle_rates: { JPY: 0.2117 } }])
+  const log = await q(`select actor, detail from activity where group_id = $1 and action = 'rate_lock'`, [g])
+  expect(log).toEqual([{ actor: A, detail: { currency: 'THB', rates: { JPY: 0.2117 } } }])
+  await as(A, `update groups set name = 'x' where id = $1`, [g])
+  expect(await q(`select * from activity where action = 'rate_lock'`)).toHaveLength(1) // other edits don't log a lock
+  await expect(as(A, `update groups set settle_rates = null where id = $1`, [g])).rejects.toThrow()
+  await expect(as(A, `update groups set settle_currency = 'baht' where id = $1`, [g])).rejects.toThrow()
+  await as(C, `update groups set settle_currency = null, settle_rates = null where id = $1`, [g]) // RLS: no rows
+  expect((await q(`select settle_currency from groups where id = $1`, [g]))[0].settle_currency).toBe('THB')
+  await as(A, `update groups set settle_currency = null, settle_rates = null where id = $1`, [g])
+  expect(await q(`select detail from activity where action = 'rate_lock' order by id`)).toHaveLength(2)
+})

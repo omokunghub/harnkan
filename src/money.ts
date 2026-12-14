@@ -199,6 +199,29 @@ export function convertNet(byCur: Map<string, Map<string, number>>, to: string, 
   return out
 }
 
+// Locked (hand-entered) rates, used to close a trip in one currency: exact, not an estimate. Each member is
+// converted as a whole, then rounded largest-remainder so the group still sums to zero (no stray ฿0.01 nobody
+// can clear). Settling in `to` moves a member by whole minor units, so their rounding never changes.
+// null when a currency in use has no rate yet (e.g. a bill added in a new currency after locking).
+export type Lock = { settle_currency: string | null; settle_rates: Record<string, number> | null }
+export function lockNet(byCur: Map<string, Map<string, number>>, lock: Lock) {
+  const to = lock.settle_currency, rates = lock.settle_rates
+  if (!to || !rates) return null
+  const exact = new Map<string, number>()
+  for (const [cur, net] of byCur) {
+    const rate = cur === to ? 1 : Number(rates[cur])
+    if (!(rate > 0)) { if ([...net.values()].some(Boolean)) return null; continue }
+    for (const [m, v] of net) exact.set(m, (exact.get(m) ?? 0) + toMajor(v, cur) * rate * 10 ** decimals(to))
+  }
+  const parts = [...exact].map(([m, x]) => {
+    x = Math.round(x * 1e6) / 1e6 // float noise: 106534.99999999 is 106535
+    return { m, v: Math.floor(x), frac: x - Math.floor(x) }
+  })
+  let left = -parts.reduce((a, p) => a + p.v, 0)
+  for (const p of [...parts].sort((a, b) => b.frac - a.frac)) if (left-- > 0) p.v++
+  return new Map(parts.map((p) => [p.m, p.v]))
+}
+
 // Who one member owes / is owed by, and from which bill. Inside a bill each person's share is owed to the
 // payers in proportion to what they paid; settlements are direct. Amounts: + the other person owes `member`.
 // Per currency, all of `member`'s amounts sum to their balance (exact with one payer; multi-payer bills can
