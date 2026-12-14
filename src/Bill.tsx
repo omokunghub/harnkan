@@ -8,6 +8,7 @@ import { Avatar } from './Avatar'
 import { ACTIVITY_COLS, ActivityLog, type Entry } from './Activity'
 import { toast } from './Toast'
 import { CropEditor, CropView, type Box } from './Crop'
+import { BillPhotos, billPhotoPaths } from './BillPhotos'
 
 type ItemRow = Item & { id: string; name: string; name_translated: string | null; position: number; qty: number; details: string | null; crop: Box | null; crop_angle: number }
 type BillRow = Omit<Bill, 'bill_items'> & { id: string; group_id: string; title: string; image_path: string | null; created_at: string; created_by: string; spent_on: string; spent_time: string | null; bill_items: ItemRow[] }
@@ -86,8 +87,10 @@ export default function BillPage({ session }: { session: Session }) {
   }
   const remove = async () => {
     if (!confirm('ลบบิลนี้?')) return
+    const photos = await billPhotoPaths(id)
     must(await sb.from('bills').delete().eq('id', id))
-    if (bill.image_path) await sb.storage.from('receipts').remove([bill.image_path])
+    const files = [bill.image_path, ...photos].filter((x): x is string => !!x)
+    if (files.length) await sb.storage.from('receipts').remove(files)
     toast('ลบบิลแล้ว')
     nav(`/g/${bill.group_id}`, { replace: true })
   }
@@ -136,6 +139,7 @@ export default function BillPage({ session }: { session: Session }) {
         {bill.spent_time && <> {bill.spent_time.slice(0, 5)} น.</>}</p>
       <p className="muted">เพิ่มเมื่อ {new Date(bill.created_at).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' })} น.
         {creator && <> โดย {name(creator.id)}</>}</p>
+      <BillPhotos billId={id} groupId={bill.group_id} />
       {img && <a href={img} target="_blank"><img className="receipt" src={img} alt="ใบเสร็จ" /></a>}
 
       {!simple && <>

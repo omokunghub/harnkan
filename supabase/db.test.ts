@@ -360,6 +360,31 @@ test('saving the same new bill twice (double tap / retry) keeps one bill and one
   expect(await q(`select action from activity where bill_id = $1`, [id])).toEqual([{ action: 'bill_create' }])
 })
 
+test('bill photos: trip members add and remove them, outsiders see nothing, files must sit in the trip folder', async () => {
+  const { q, as } = await setup()
+  const [{ id: g }] = await as(A, `select create_group('trip') as id`)
+  const [{ invite_code }] = await q(`select invite_code from groups where id = $1`, [g])
+  await as(B, `select join_group($1)`, [invite_code])
+  const [{ id: mA }] = await q(`select id from members where user_id = $1`, [A])
+  const [{ id: bill }] = await as(A, `insert into bills (group_id, paid_by, title, grand_total) values ($1, $2, 'Hotel', 10000) returning id`, [g, mA])
+  const [{ id: other }] = await as(C, `select create_group('other') as id`)
+
+  await as(B, `insert into bill_photos (bill_id, path) values ($1, $2)`, [bill, `${g}/photos/${bill}/1.jpg`])
+  await expect(as(B, `insert into bill_photos (bill_id, path) values ($1, $2)`, [bill, `${other}/photos/x.jpg`])).rejects.toThrow('row-level security')
+  await expect(as(B, `insert into bill_photos (bill_id, path, created_by) values ($1, $2, $3)`, [bill, `${g}/photos/${bill}/2.jpg`, A])).rejects.toThrow('row-level security')
+  await expect(as(C, `insert into bill_photos (bill_id, path) values ($1, $2)`, [bill, `${g}/photos/${bill}/3.jpg`])).rejects.toThrow('row-level security')
+  expect(await as(A, `select created_by from bill_photos`)).toEqual([{ created_by: B }])
+  expect(await as(C, `select * from bill_photos`)).toHaveLength(0)
+  await as(C, `delete from bill_photos`)
+  expect(await q(`select * from bill_photos`)).toHaveLength(1)
+
+  await as(A, `delete from bill_photos where bill_id = $1`, [bill])
+  expect(await q(`select * from bill_photos`)).toHaveLength(0)
+  await as(A, `insert into bill_photos (bill_id, path) values ($1, $2)`, [bill, `${g}/photos/${bill}/4.jpg`])
+  await as(A, `delete from bills where id = $1`, [bill])
+  expect(await q(`select * from bill_photos`)).toHaveLength(0) // go with the bill
+})
+
 test('admin monitor sees every user and trip, read-only; nobody else sees anything', async () => {
   const { q, as } = await setup()
   await q(`insert into app_admins (user_id) values ($1)`, [A])
